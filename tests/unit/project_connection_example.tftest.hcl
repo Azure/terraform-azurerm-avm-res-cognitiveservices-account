@@ -41,6 +41,8 @@ run "runnable_example_provisions_prerequisites" {
       output.name == "enterprise-models" &&
       output.resource_id == "${azapi_resource.project.id}/connections/enterprise-models" &&
       output.model_references["chat"] == "enterprise-models/chat" &&
+      output.name_preserving_connection_name == "retained-models" &&
+      output.name_preserving_connection_resource_id != null &&
       azapi_resource.project.parent_id == azapi_resource.account.id &&
       azapi_resource.resource_group.parent_id == data.azapi_client_config.this.subscription_resource_id &&
       azapi_resource.account.body.properties.allowProjectManagement &&

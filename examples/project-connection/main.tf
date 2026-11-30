@@ -220,3 +220,22 @@ module "project_connection" {
     azapi_resource.model,
   ]
 }
+
+module "name_preserving_connection" {
+  source = "../../modules/project-connection-name-preserving"
+
+  name                      = "retained-models"
+  parent_id                 = azapi_resource.project.id
+  target                    = "${trimsuffix(azapi_resource.gateway.output.properties.gatewayUrl, "/")}/ai/v1"
+  audience                  = "https://cognitiveservices.azure.com"
+  enable_telemetry          = var.enable_telemetry
+  location                  = var.location
+  models                    = var.models
+  schema_validation_enabled = false
+
+  depends_on = [
+    azapi_resource.gateway_policy,
+    azapi_resource.chat_completions,
+    azapi_resource.model,
+  ]
+}
