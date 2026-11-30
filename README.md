@@ -4,11 +4,117 @@
 
 This Terraform module is designed to manage Azure Cognitive Services. It provides a comprehensive set of variables and resources to configure and deploy Cognitive Services in Azure.
 
+## Project connections (preview)
+
+For a runnable Terraform configuration using the connection child, see
+[`examples/project-connection`](examples/project-connection). It always
+provisions isolated project and gateway prerequisites and passes their actual
+values to the child. For existing infrastructure, consume the child directly
+and supply its required inputs. The example documents costs, permissions and
+cleanup boundaries.
+
+`modules/project-connection` independently manages one
+`Microsoft.CognitiveServices/accounts/projects/connections` resource beneath an
+existing project. It defaults to a static model catalog through an existing
+APIM gateway using `ProjectManagedIdentity`, with each model's format defaulting
+to `OpenAI`. Category, authentication type and model format can be overridden.
+Other documented ARM categories use service-specific targets and nonsecret
+metadata instead of the APIM audience/catalog. Secret credentials use the
+child's ephemeral `credentials` input and write-only AzAPI body. It does not create projects, gateways,
+routes, policies, identities or authorization, and catalog visibility does not
+prove inference readiness.
+
+The optional `project_connections` map composes these children for projects that
+already exist in this AIServices account. When another module creates the project
+using this account's ID, source the connection submodule directly with that project's
+ID instead, avoiding a dependency cycle. See the [submodule documentation](modules/project-connection/README.md)
+for the exact preview contract and runtime prerequisites. Existing account,
+deployment and RAI-policy addresses and defaults are unchanged.
+
+Through the parent, supply `category`, `auth_type`, `metadata` and
+`credentials_version` per `project_connections` entry. Supply ephemeral secrets
+separately in `project_connection_credentials` keyed by the same entry key;
+increment the matching `credentials_version` on rotation. Non-APIM entries omit
+`audience` and `models`. See the child's authentication table for exact ARM
+credential fields and service-specific limitations.
+
+`resource_types.cognitiveservices_accounts` retains the account API default
+`2025-06-01`; the matching `ignore_body_changes` list defaults to empty and adds
+no ignores. Both account variants share these controls; the existing HSM
+encryption updater shares the API control only because its provider resource does
+not support `ignore_body_changes`. Matching controls for existing private endpoints,
+DNS zone groups, private endpoint role assignments and locks retain the exact API
+defaults from the pinned interfaces module and add no ignores by default. Existing
+static lifecycle ignores are preserved. These controls do not retrofit the
+deployment or RAI-policy interfaces or create any additional resources.
+
+### Example: use the connection child through the account module
+
+The following consumer configuration uses a local checkout of this repository.
+Keep the account module's existing name, inputs and state address when adding
+`project_connections`; do not create a second owner for an existing account.
+The `research` project must already exist in that account, with an identity
+authorized to call the existing gateway.
+
+```hcl
+module "cognitive_services" {
+  source = "./terraform-azurerm-avm-res-cognitiveservices-account"
+
+  kind               = "AIServices"
+  location           = var.location
+  name               = var.account_name
+  parent_id          = var.resource_group_resource_id
+  sku_name           = "S0"
+  local_auth_enabled = false
+
+  project_connections = {
+    gateway = {
+      project_name = "research"
+      name         = "enterprise-models"
+      audience     = "api://gateway"
+      target       = "https://gateway.example.com/ai/v1"
+      models = {
+        chat = {
+          model_name    = "gpt-4.1"
+          model_version = "2025-04-14"
+        }
+      }
+    }
+  }
+}
+
+output "gateway_model_reference" {
+  value = module.cognitive_services.project_connection_model_references["gateway"]["chat"]
+}
+```
+
+The consumer supplies `location`, `account_name` and `resource_group_resource_id`
+for its managed account. The output is `enterprise-models/chat`, which an agent
+must explicitly select. The parent creates one connection child per map entry
+and also exposes `project_connection_resource_ids` keyed by those entries.
+The example gateway URL and audience are placeholders: replace them with the
+gateway owner's values and verify routes, authorization and inference separately.
+
+This is not a fresh account-and-project deployment example: the account module
+does not create projects. If the project is created in the same Terraform graph
+using this account's output, call `modules/project-connection` directly with the
+project's ARM ID instead of feeding that project back into the account module.
+For Registry consumption, pin an actual release that contains the child;
+`v0.12.0` does not contain it.
+
+## Deployment capacity and quota
+
+`cognitive_deployments[*].scale.capacity` is the requested capacity, not an upper bound. The module does not automatically lower capacity when quota is insufficient. Request the required quota before deployment, or explicitly choose a lower initial capacity and increase it after quota approval.
+
+If a calling configuration already obtains available quota, it can calculate `capacity = min(desired_capacity, available_capacity)` before passing it to this module. The caller must account for the model, version, region, SKU and other deployments sharing that quota. A quota lookup is not a reservation: concurrent deployments can consume it before apply. Do not silently substitute zero or a default capacity when a quota lookup fails.
+
 ## Private endpoint interface compatibility
 
 Private endpoints now honor `role_assignments[*].name`, `lock.notes`, `subresource_name`, and `ip_configurations[*].member_name`. Existing generated endpoint, NIC, connection and role assignment names are unchanged when these fields are omitted or null. Omitted or null lock notes are not sent to Azure; explicit notes, including an empty string, are preserved. The subresource still defaults to `account` and the IP configuration member to `default`. Per-endpoint tags remain independent of the account's tags.
 
 Review the plan if these fields were previously supplied but ignored: an explicit role assignment name replaces that assignment when it differs from its generated UUID. A non-default subresource changes connection/IP group IDs and generated endpoint, NIC and connection names; changing the endpoint name replaces the endpoint and its child resources. Lock notes and IP member names are now sent to ARM. `skip_service_principal_aad_check` remains an AzureRM compatibility flag with no AzAPI effect; it neither sends an ARM property nor infers `principal_type`.
+
+When a DNS zone group contains multiple zones, each config uses a deterministic name derived from the full zone resource ID to avoid duplicate child names. Empty and single-zone groups retain their existing config names. Existing DNS zone group bodies remain protected by the migration-related `ignore_changes`; this fix does not reconcile DNS membership changes for groups already in state.
 
 ## Child resource tags
 
@@ -84,6 +190,52 @@ The lock, role assignments and diagnostic settings move from AzureRM to AzAPI wi
 ```
 >
 > If you have `private_endpoints_manage_dns_zone_group = false`, no action is required.
+
+## Migration guide for deployments and RAI policies
+
+Version 0.11.1 extracted root-level deployment and RAI policy resources into keyed submodules. Terraform cannot generically move resource instance keys into module instance keys. The former module-level `moved` blocks did not preserve these addresses and have been removed. Removing them alone does **not** prevent recreation: callers with old addresses must declare one move per instance.
+
+Before upgrading, back up your state using your backend's supported backup mechanism and inspect it with `terraform state list`. If it contains root-level AzAPI deployment or policy resources, add per-key moves to your calling configuration:
+
+```hcl
+moved {
+  from = module.cognitive_service.azapi_resource.cognitive_deployment["gpt-4o"]
+  to   = module.cognitive_service.module.deployment["gpt-4o"].azapi_resource.this
+}
+
+moved {
+  from = module.cognitive_service.azapi_resource.rai_policy["policy0"]
+  to   = module.cognitive_service.module.rai_policy["policy0"].azapi_resource.this
+}
+```
+
+Replace the module path and keys with the exact addresses from your state, including any instance keys on the calling module. Keep these moves in your configuration until every workspace has migrated. If state is already at the keyed submodule addresses, no move is needed.
+
+If you previously followed a plan that moved state to an intermediate address such as `module.cognitive_service.module.deployment.azapi_resource.this["gpt-4o"]`, use that exact address as the source instead. State still using `azurerm_cognitive_deployment.this` requires a provider migration as well; do not use `terraform state mv` between different resource types.
+
+Review the upgrade plan before applying. There must be no deployment or policy creations, deletions or replacements caused by the address change. Stop if Terraform proposes recreation. A real-state upgrade and subsequent no-change plan are required before rolling this migration out to production.
+
+## Migrating from terraform-azurerm-openai
+
+Migration from the archived [Azure/terraform-azurerm-openai](https://github.com/Azure/terraform-azurerm-openai) module is not a drop-in module source change. Resource addresses, provider types, inputs and generated defaults differ.
+
+Inventory the existing state and Azure resource IDs before changing configuration. Preserve the existing account name, location, SKU, custom subdomain, identity, network restrictions and tags, including any tags generated by the old module. For deployments, map the old `deployment` entries to `cognitive_deployments`, preserving each deployment name and its actual model and scale settings:
+
+| Old input | New input |
+|---|---|
+| `deployment[*].model_format` | `cognitive_deployments[*].model.format` |
+| `deployment[*].model_name` | `cognitive_deployments[*].model.name` |
+| `deployment[*].model_version` | `cognitive_deployments[*].model.version` |
+| `deployment[*].scale_type` | `cognitive_deployments[*].scale.type` |
+| `deployment[*].capacity` | `cognitive_deployments[*].scale.capacity` |
+
+Supply the existing resource group's full ARM ID as `parent_id` and set `kind = "OpenAI"`. Explicitly configure the current `name` and `custom_subdomain_name`; the old module's randomly generated defaults are not regenerated with the same values.
+
+The old account address is `module.openai.azurerm_cognitive_account.this`; the new account address is `module.cognitive_service.azapi_resource.this[0]`. Old deployment addresses are `module.openai.azurerm_cognitive_deployment.this["<key>"]`; new ones are `module.cognitive_service.module.deployment["<key>"].azapi_resource.this`. The deployment/RAI policy moves above address an AzAPI-to-AzAPI upgrade only and do not establish this cross-provider migration.
+
+Use a provider-supported declarative move only after verifying support for the exact resource types and provider versions. Otherwise, plan a controlled state handoff: remove the old address from management without destroying Azure resources, then import the same resource ID at the new address. Never apply a plan that destroys the old resource to create the new one. Do not keep both addresses managing the same Azure object.
+
+Migrate private endpoints, DNS zone groups, diagnostic settings, role assignments, locks and customer-managed keys separately if present. In particular, do not destroy an old CMK resource during the handoff, since its deletion can change account encryption. Keep the old provider available until the old state has been migrated. Test the complete handoff on disposable infrastructure first, and require a subsequent no-change plan. This guidance is not a tested automated migration for every historical module version.
 
 <!-- markdownlint-disable MD033 -->
 ## Requirements
@@ -408,6 +560,36 @@ Type: `list(string)`
 
 Default: `[]`
 
+### <a name="input_ignore_body_changes"></a> [ignore\_body\_changes](#input\_ignore\_body\_changes)
+
+Description: Body-relative dot paths ignored on owned resources and project connections. Ignored configuration is not sent to Azure; changes take effect only after apply. Defaults preserve existing behavior and all static lifecycle ignores. Deployment and RAI-policy ignores retain their existing configuration.
+
+- `cognitiveservices_accounts` - Primary account body paths. Defaults to `[]` (no additional ignores). The HSM updater does not support this provider argument and retains its existing static lifecycle ignore.
+- `network_private_endpoints` - Private endpoint body paths, for both DNS management variants.
+- `network_private_endpoints_private_dns_zone_groups` - Private endpoint DNS zone group body paths.
+- `authorization_role_assignments` - Existing private endpoint role assignment body paths.
+- `authorization_locks` - Existing private endpoint lock body paths.
+- `cognitiveservices_accounts_projects_connections` - Paths passed unchanged to each connection child.
+- `cognitiveservices_accounts_projects_connections.cognitiveservices_accounts_projects_connections` - Connection body paths; ignore whole lists, not individual indices.
+
+Type:
+
+```hcl
+object({
+    cognitiveservices_accounts                        = optional(list(string), [])
+    network_private_endpoints                         = optional(list(string), [])
+    network_private_endpoints_private_dns_zone_groups = optional(list(string), [])
+    authorization_role_assignments                    = optional(list(string), [])
+    authorization_locks                               = optional(list(string), [])
+
+    cognitiveservices_accounts_projects_connections = optional(object({
+      cognitiveservices_accounts_projects_connections = optional(list(string), [])
+    }), {})
+  })
+```
+
+Default: `{}`
+
 ### <a name="input_is_hsm_key"></a> [is\_hsm\_key](#input\_is\_hsm\_key)
 
 Description: (Optional) Describes whether the Cognitive Account is using a Hardware Security Module (HSM) for encryption. Defaults to `false`.
@@ -629,6 +811,54 @@ Type: `bool`
 
 Default: `true`
 
+### <a name="input_project_connection_credentials"></a> [project\_connection\_credentials](#input\_project\_connection\_credentials)
+
+Description: Sensitive ephemeral credentials keyed by project\_connections key. Each value uses the exact ARM credential fields described by modules/project-connection credentials. CustomKeys entries are wrapped in credentials.keys. Supply at plan and apply; increment the matching credentials\_version on changes. Never put secrets in project\_connections metadata or targets.
+
+Type: `map(map(string))`
+
+Default: `{}`
+
+### <a name="input_project_connections"></a> [project\_connections](#input\_project\_connections)
+
+Description: THIS IS A VARIABLE USED FOR A PREVIEW SERVICE/FEATURE, MICROSOFT MAY NOT PROVIDE SUPPORT FOR THIS, PLEASE CHECK THE PRODUCT DOCS FOR CLARIFICATION.
+
+Connections keyed by caller-selected keys, created in existing projects in this account. Defaults to no connections. This does not create or adopt projects, gateways, routes, identities or authorization. Secret credentials are supplied separately in project\_connection\_credentials with the same keys.
+
+- `project_name` - Name of an existing project in this account. For projects created by another module in the same graph, source `modules/project-connection` directly with the project's ARM ID to avoid a dependency cycle.
+- `name` - Project connection name.
+- `category` - ARM connection category; defaults to ApiManagement. Any nonblank value is accepted; see the child documentation for categories known at authoring time and service-support requirements.
+- `auth_type` - ARM authentication discriminator; defaults to ProjectManagedIdentity. Select a service-supported authentication type for other categories.
+- `audience` - APIM Entra token resource URI, not a JWT audience GUID or `/.default` scope. Required for APIM; omitted for other categories.
+- `target` - Service-specific target; APIM requires an HTTPS Chat Completions base URL.
+- `metadata` - Nonsecret string metadata for the selected service. APIM reserves models and deploymentInPath.
+- `is_shared_to_all` - Optional sharing override. Omitted by default except APIM, which explicitly defaults to false.
+- `credentials_version` - Nonsecret write-only credential revision; increment on rotation. Defaults to 1.
+- `models` - Required only for APIM. Static catalog keyed by gateway deployment alias; each value contains `model_name`, optional `model_version` (default empty string), and optional `model_format` (default OpenAI). Agents explicitly select `connectionName/alias`. Catalog configuration does not publish or verify routes.
+
+Type:
+
+```hcl
+map(object({
+    project_name        = string
+    name                = string
+    audience            = optional(string)
+    target              = string
+    category            = optional(string, "ApiManagement")
+    auth_type           = optional(string, "ProjectManagedIdentity")
+    metadata            = optional(map(string), {})
+    is_shared_to_all    = optional(bool)
+    credentials_version = optional(string, "1")
+    models = optional(map(object({
+      model_name    = string
+      model_version = optional(string, "")
+      model_format  = optional(string, "OpenAI")
+    })), {})
+  }))
+```
+
+Default: `{}`
+
 ### <a name="input_public_network_access_enabled"></a> [public\_network\_access\_enabled](#input\_public\_network\_access\_enabled)
 
 Description: (Optional) Whether public network access is allowed for the Cognitive Account. Defaults to `true`.
@@ -732,6 +962,36 @@ map(object({
       update = optional(string)
     }))
   }))
+```
+
+Default: `{}`
+
+### <a name="input_resource_types"></a> [resource\_types](#input\_resource\_types)
+
+Description: AzAPI overrides for owned resources and project-connection submodules. Existing API-version defaults are unchanged. Deployment and RAI-policy APIs retain their existing configuration.
+
+- `cognitiveservices_accounts` - Account resource and HSM encryption updater type/API version.
+- `network_private_endpoints` - Private endpoints and their existing-resource lookup.
+- `network_private_endpoints_private_dns_zone_groups` - Private endpoint DNS zone groups.
+- `authorization_role_assignments` - Existing private endpoint role assignments.
+- `authorization_locks` - Existing private endpoint locks.
+- `cognitiveservices_accounts_projects_connections` - Overrides passed unchanged to each connection child.
+- `cognitiveservices_accounts_projects_connections.cognitiveservices_accounts_projects_connections` - Connection resource type/API version override; the child owns the default.
+
+Type:
+
+```hcl
+object({
+    cognitiveservices_accounts                        = optional(string, "Microsoft.CognitiveServices/accounts@2025-06-01")
+    network_private_endpoints                         = optional(string, "Microsoft.Network/privateEndpoints@2024-05-01")
+    network_private_endpoints_private_dns_zone_groups = optional(string, "Microsoft.Network/privateEndpoints/privateDnsZoneGroups@2024-05-01")
+    authorization_role_assignments                    = optional(string, "Microsoft.Authorization/roleAssignments@2022-04-01")
+    authorization_locks                               = optional(string, "Microsoft.Authorization/locks@2020-05-01")
+
+    cognitiveservices_accounts_projects_connections = optional(object({
+      cognitiveservices_accounts_projects_connections = optional(string)
+    }), {})
+  })
 ```
 
 Default: `{}`
@@ -872,6 +1132,14 @@ Description: A primary access key which can be used to connect to the Cognitive 
 
 Description:   A map of the private endpoints created.
 
+### <a name="output_project_connection_model_references"></a> [project\_connection\_model\_references](#output\_project\_connection\_model\_references)
+
+Description: Model references keyed first by project\_connections input key, then by gateway deployment alias. These references do not establish inference readiness.
+
+### <a name="output_project_connection_resource_ids"></a> [project\_connection\_resource\_ids](#output\_project\_connection\_resource\_ids)
+
+Description: Project connection ARM IDs keyed by project\_connections input keys.
+
 ### <a name="output_rai_policy_id"></a> [rai\_policy\_id](#output\_rai\_policy\_id)
 
 Description: The ID of the RAI policy created.
@@ -922,6 +1190,12 @@ Source: Azure/avm-utl-interfaces/azure
 
 Version: 0.9.0
 
+### <a name="module_project_connection"></a> [project\_connection](#module\_project\_connection)
+
+Source: ./modules/project-connection
+
+Version:
+
 ### <a name="module_rai_policy"></a> [rai\_policy](#module\_rai\_policy)
 
 Source: ./modules/rai_policy
@@ -931,5 +1205,9 @@ Version:
 <!-- markdownlint-disable-next-line MD041 -->
 ## Data Collection
 
-The software may collect information about you and your use of the software and send it to Microsoft. Microsoft may use this information to provide services and improve our products and services. You may turn off the telemetry as described in the repository. There are also some features in the software that may enable you and Microsoft to collect data from users of your applications. If you use these features, you must comply with applicable law, including providing appropriate notices to users of your applications together with a copy of Microsoft’s privacy statement. Our privacy statement is located at <https://go.microsoft.com/fwlink/?LinkID=824704>. You can learn more about data collection and use in the help documentation and our privacy statement. Your use of the software operates as your consent to these practices.
+The software may collect information about you and your use of the software and send it to Microsoft. Microsoft may use this information to provide services and improve our products and services. You may turn off the telemetry as described in the [repository](https://aka.ms/avm/telemetry). There are also some features in the software that may enable you and Microsoft to collect data from users of your applications. If you use these features, you must comply with applicable law, including providing appropriate notices to users of your applications together with a copy of Microsoft's privacy statement. Our privacy statement is located at <https://go.microsoft.com/fwlink/?LinkID=824704>. You can learn more about data collection and use in the help documentation and our privacy statement. Your use of the software operates as your consent to these practices.
+
+## Trademarks
+
+**Trademarks** This project may contain trademarks or logos for projects, products, or services. Authorized use of Microsoft trademarks or logos is subject to and must follow [Microsoft's Trademark & Brand Guidelines](https://www.microsoft.com/en-us/legal/intellectualproperty/trademarks/usage/general). Use of Microsoft trademarks or logos in modified versions of this project must not cause confusion or imply Microsoft sponsorship. Any use of third-party trademarks or logos are subject to those third-party's policies.
 <!-- END_TF_DOCS -->
