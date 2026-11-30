@@ -72,6 +72,68 @@ variables {
   tags               = { account_only = "not-inherited" }
 }
 
+run "managed_resource_control_overrides" {
+  command = apply
+
+  variables {
+    resource_types = {
+      network_private_endpoints                         = "Microsoft.Network/privateEndpoints@2024-07-01"
+      network_private_endpoints_private_dns_zone_groups = "Microsoft.Network/privateEndpoints/privateDnsZoneGroups@2024-07-01"
+      authorization_role_assignments                    = "Microsoft.Authorization/roleAssignments@2020-04-01-preview"
+      authorization_locks                               = "Microsoft.Authorization/locks@2016-09-01"
+    }
+    ignore_body_changes = {
+      network_private_endpoints                         = ["properties.customDnsConfigs"]
+      network_private_endpoints_private_dns_zone_groups = ["properties.privateDnsZoneConfigs"]
+      authorization_role_assignments                    = ["properties.description"]
+      authorization_locks                               = ["properties.notes"]
+    }
+    private_endpoints = {
+      endpoint = {
+        subnet_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/virtualNetworks/unit/subnets/endpoints"
+        role_assignments = {
+          reader = {
+            principal_id               = "33333333-3333-4333-8333-333333333333"
+            role_definition_id_or_name = "Reader"
+          }
+        }
+        lock = { kind = "CanNotDelete" }
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      azapi_resource.private_endpoints["endpoint"].type == var.resource_types.network_private_endpoints &&
+      data.azapi_resource.existing_private_endpoints["endpoint"].type == var.resource_types.network_private_endpoints &&
+      azapi_resource.private_dns_zone_groups["endpoint"].type == var.resource_types.network_private_endpoints_private_dns_zone_groups &&
+      azapi_resource.private_endpoint_role_assignments["endpoint-reader"].type == var.resource_types.authorization_role_assignments &&
+      azapi_resource.private_endpoint_locks["endpoint"].type == var.resource_types.authorization_locks
+    )
+    error_message = "Owned-resource APIs must honor independent overrides; nonempty write-only ignore paths must be accepted without changing resource ownership."
+  }
+}
+
+run "unmanaged_resource_control_overrides" {
+  command = apply
+
+  variables {
+    private_endpoints_manage_dns_zone_group = false
+    resource_types                          = { network_private_endpoints = "Microsoft.Network/privateEndpoints@2024-07-01" }
+    ignore_body_changes                     = { network_private_endpoints = ["properties.customDnsConfigs"] }
+    private_endpoints = {
+      endpoint = {
+        subnet_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/virtualNetworks/unit/subnets/endpoints"
+      }
+    }
+  }
+
+  assert {
+    condition     = azapi_resource.private_endpoints_unmanaged["endpoint"].type == var.resource_types.network_private_endpoints
+    error_message = "The unmanaged-DNS endpoint variant must honor the same API and ignore controls."
+  }
+}
+
 run "omitted_endpoints" {
   command = apply
 
@@ -641,4 +703,69 @@ run "invalid_delegated_identity" {
   }
 
   expect_failures = [var.private_endpoints]
+}
+
+run "multiple_dns_zones_get_unique_config_names" {
+  command = apply
+
+  variables {
+    private_endpoints = {
+      multi = {
+        subnet_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/virtualNetworks/unit/subnets/endpoints"
+        private_dns_zone_resource_ids = [
+          "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/privateDnsZones/privatelink.cognitiveservices.azure.com",
+          "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/privateDnsZones/privatelink.openai.azure.com",
+          "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/privateDnsZones/privatelink.services.ai.azure.com",
+        ]
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      azapi_resource.private_dns_zone_groups["multi"].name == "default" &&
+      length(azapi_resource.private_dns_zone_groups["multi"].body.properties.privateDnsZoneConfigs) == 3 &&
+      length(distinct([for c in azapi_resource.private_dns_zone_groups["multi"].body.properties.privateDnsZoneConfigs : c.name])) == 3 &&
+      alltrue([
+        for config in azapi_resource.private_dns_zone_groups["multi"].body.properties.privateDnsZoneConfigs :
+        config.name == "zone-${sha256(config.properties.privateDnsZoneId)}"
+      ])
+    )
+    error_message = "Each privateDnsZoneConfigs entry must have a unique name when a zone group links several zones."
+  }
+}
+
+run "dns_zone_names_do_not_collide_or_depend_on_group_order" {
+  command = apply
+
+  variables {
+    private_endpoints = {
+      first = {
+        subnet_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/virtualNetworks/unit/subnets/endpoints"
+        private_dns_zone_resource_ids = [
+          "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-first/providers/Microsoft.Network/privateDnsZones/a.b",
+          "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-first/providers/Microsoft.Network/privateDnsZones/a-b",
+          "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-second/providers/Microsoft.Network/privateDnsZones/a.b",
+        ]
+      }
+      second = {
+        subnet_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network/providers/Microsoft.Network/virtualNetworks/unit/subnets/endpoints"
+        private_dns_zone_resource_ids = [
+          "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-second/providers/Microsoft.Network/privateDnsZones/a.b",
+          "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-first/providers/Microsoft.Network/privateDnsZones/a-b",
+        ]
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      length(distinct([for config in azapi_resource.private_dns_zone_groups["first"].body.properties.privateDnsZoneConfigs : config.name])) == 3 &&
+      alltrue([
+        for config in azapi_resource.private_dns_zone_groups["second"].body.properties.privateDnsZoneConfigs :
+        contains([for original in azapi_resource.private_dns_zone_groups["first"].body.properties.privateDnsZoneConfigs : original.name], config.name)
+      ])
+    )
+    error_message = "Config names must distinguish colliding zone names and resource groups, and remain stable when other zones are removed."
+  }
 }
