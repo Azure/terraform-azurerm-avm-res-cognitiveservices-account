@@ -20,6 +20,14 @@ This is a source-selection opt-in, not a dynamic lifecycle boolean. The ordinary
 `project-connection` child and account `project_connections` collection retain
 their existing name-replacement behavior.
 
+The separate sources are intentional: Terraform cannot conditionally toggle
+`lifecycle.ignore_changes`, and AVM prohibits selecting primary resources with
+`count` or `for_each` inside a submodule. Keeping one uncounted
+`azapi_resource.this` in each source preserves the connection's state address
+when switching sources at the same module call. See
+[why two submodules](../project-connection#why-two-submodules) for the design
+constraints and the state-migration risk of switching between counted resources.
+
 ```hcl
 module "search_connection" {
   source = "./modules/project-connection-name-preserving"

@@ -111,6 +111,26 @@ single `azapi_resource.this`; body and other identity changes are not ignored.
 The account module's `project_connections` collection continues to use this
 ordinary lifecycle. Source the sibling directly when name preservation is needed.
 
+### Why two submodules?
+
+Terraform processes [lifecycle settings](https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle#usage)
+before ordinary expressions, so a boolean input cannot toggle
+`ignore_changes = [name]`. Selecting between two resource blocks with complementary
+`count` values is valid Terraform, but
+[TFRMNFR1](https://azure.github.io/Azure-Verified-Modules/spec/TFRMNFR1/)
+prohibits `count` or `for_each` on a submodule's primary resource, even when only
+one instance would exist. Toggling between such blocks would also change the
+resource's state address and normally plan destruction and creation unless
+explicitly migrated; static `moved` blocks cannot conditionally support repeated
+switching in both directions.
+
+The two sources therefore keep the same uncounted `azapi_resource.this` address
+while selecting different static lifecycle rules. This preserves existing
+callers' name-replacement behavior and makes name preservation an explicit
+source choice rather than a potentially destructive resource-selection toggle.
+See the sibling's [switching and adoption guidance](../project-connection-name-preserving#switching-and-adoption)
+for source-switch and opt-out limitations.
+
 ## Authentication and credentials
 
 `auth_type` can be overridden independently of `category`. The supported shapes
