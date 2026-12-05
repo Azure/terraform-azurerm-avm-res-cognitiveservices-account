@@ -85,13 +85,51 @@ ARM category does not certify every category/authentication combination.
 
 APIM's preview category/authentication discriminators and Foundry's
 `AzureStorageAccount` category remain absent from the published ARM schema.
-Schema validation is disabled for categories outside the authoring-time
+With `schema_validation_enabled = null` (the default), schema validation is disabled for categories outside the authoring-time
 `2025-04-01-preview` ARM enumeration or when
 `auth_type = "ProjectManagedIdentity"`; it remains enabled for documented
 category/authentication combinations, including `CosmosDb` and `CognitiveSearch`
 with `AAD`. The API-version default and
 existing APIM payload are unchanged. Azure acceptance and persistence of newly
 configured variants still require real deployment/readback.
+
+Set `schema_validation_enabled = false` to disable AzAPI request-body schema
+validation explicitly, including for the Foundry pattern's Search and Cosmos DB
+profiles. Set it to `true` to request validation explicitly, even for an unknown
+category or `ProjectManagedIdentity`; AzAPI can reject combinations absent from
+its schema. Neither setting bypasses this module's input validations or proves
+service support. The account module forwards the same nullable option from each
+`project_connections` entry.
+
+## Connection name lifecycle
+
+This submodule retains its existing behavior: changing `name` replaces the
+connection. To opt into retaining the existing name on updates, source the
+[`project-connection-name-preserving`](../project-connection-name-preserving)
+sibling instead. It uses a static `lifecycle { ignore_changes = [name] }` on its
+single `azapi_resource.this`; body and other identity changes are not ignored.
+The account module's `project_connections` collection continues to use this
+ordinary lifecycle. Source the sibling directly when name preservation is needed.
+
+### Why two submodules?
+
+Terraform processes [lifecycle settings](https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle#usage)
+before ordinary expressions, so a boolean input cannot toggle
+`ignore_changes = [name]`. Selecting between two resource blocks with complementary
+`count` values is valid Terraform, but
+[TFRMNFR1](https://azure.github.io/Azure-Verified-Modules/spec/TFRMNFR1/)
+prohibits `count` or `for_each` on a submodule's primary resource, even when only
+one instance would exist. Toggling between such blocks would also change the
+resource's state address and normally plan destruction and creation unless
+explicitly migrated; static `moved` blocks cannot conditionally support repeated
+switching in both directions.
+
+The two sources therefore keep the same uncounted `azapi_resource.this` address
+while selecting different static lifecycle rules. This preserves existing
+callers' name-replacement behavior and makes name preservation an explicit
+source choice rather than a potentially destructive resource-selection toggle.
+See the sibling's [switching and adoption guidance](../project-connection-name-preserving#switching-and-adoption)
+for source-switch and opt-out limitations.
 
 ## Authentication and credentials
 
@@ -423,6 +461,14 @@ object({
 ```
 
 Default: `{}`
+
+### <a name="input_schema_validation_enabled"></a> [schema\_validation\_enabled](#input\_schema\_validation\_enabled)
+
+Description: Override AzAPI request-body schema validation. Null retains the category/authentication-derived default: enabled only for categories in the authoring-time ARM schema when auth\_type is not ProjectManagedIdentity. Explicit true or false takes precedence, including for preview or unknown categories. This does not bypass module input validation or establish Azure service support.
+
+Type: `bool`
+
+Default: `null`
 
 ### <a name="input_timeouts"></a> [timeouts](#input\_timeouts)
 
