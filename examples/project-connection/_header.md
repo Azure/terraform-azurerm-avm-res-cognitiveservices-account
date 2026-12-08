@@ -1,11 +1,19 @@
 # Project APIM connection (preview)
 
-This runnable example consumes `modules/project-connection` directly. It always
+This runnable example consumes `modules/project-connection` and its
+`modules/project-connection-name-preserving` lifecycle variant directly. It always
 provisions isolated, uniquely named prerequisites in the authenticated Azure
 subscription and passes their actual IDs and endpoint to the connection.
 Terraform owns resource creation, dependencies and cleanup; no hook, shared
 infrastructure ID, external-infrastructure mode or placeholder input is required.
-All resources and the module call are in `main.tf`.
+All resources and both module calls are in `main.tf`.
+
+The second connection, `retained-models`, uses the same project, gateway and
+catalog with explicit `schema_validation_enabled = false`. It demonstrates the
+opt-in static name-ignore lifecycle without creating another backing service.
+Subsequent name-only edits retain that connection's existing name; the ordinary
+connection still replaces on a name change. Fresh example deployment alone does
+not verify adoption of existing connection state.
 
 ## Resources and prerequisites
 
