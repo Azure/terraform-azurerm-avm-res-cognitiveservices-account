@@ -9,7 +9,7 @@ variable "ignore_body_changes" {
 
 variable "resource_types" {
   type = object({
-    cognitiveservices_accounts_deployments = optional(string, "Microsoft.CognitiveServices/accounts/deployments@2025-06-01")
+    cognitiveservices_accounts_deployments = optional(string, "Microsoft.CognitiveServices/accounts/deployments@2026-05-01")
   })
   default     = {}
   description = "Override `cognitiveservices_accounts_deployments` to select the ARM type and API version for deployments."

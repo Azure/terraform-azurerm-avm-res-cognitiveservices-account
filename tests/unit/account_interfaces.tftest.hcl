@@ -10,6 +10,11 @@ mock_provider "azapi" {
   mock_data "azapi_resource_list" {
     defaults = {
       output = {
+        categories = [
+          { name = "Audit", category_type = "Logs", groups = ["allLogs", "audit"] },
+          { name = "RequestResponse", category_type = "Logs", groups = ["allLogs"] },
+          { name = "AllMetrics", category_type = "Metrics", groups = null },
+        ]
         results = [{
           id        = "/subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.Authorization/roleDefinitions/acdd72a7-3385-48ef-bd42-f606fba81ae7"
           role_name = "Reader"
@@ -59,11 +64,11 @@ run "foundry_account_extensions" {
     lock = { kind = "CanNotDelete" }
     role_assignments = {
       reader = {
-        name                       = "11111111-1111-4111-8111-111111111111"
-        principal_id               = "22222222-2222-4222-8222-222222222222"
-        role_definition_id_or_name = "Reader"
-        principal_type             = "ServicePrincipal"
-        description                = "Read the Foundry account"
+        name                             = "11111111-1111-4111-8111-111111111111"
+        principal_id                     = "22222222-2222-4222-8222-222222222222"
+        role_definition_id_or_name       = "Reader"
+        skip_service_principal_aad_check = true
+        description                      = "Read the Foundry account"
       }
     }
     retry    = { error_message_regex = ["Conflict"], interval_seconds = 4 }
@@ -86,7 +91,7 @@ run "foundry_account_extensions" {
     condition = (
       azapi_resource.diagnostic_settings["monitor"].parent_id == output.resource_id &&
       azapi_resource.diagnostic_settings["monitor"].name == "diag-foundry" &&
-      azapi_resource.diagnostic_settings["monitor"].body.properties.logs[0].categoryGroup == "allLogs" &&
+      { for log in azapi_resource.diagnostic_settings["monitor"].body.properties.logs : log.categoryGroup => log.enabled } == { allLogs = true, audit = false } &&
       azapi_resource.diagnostic_settings["monitor"].body.properties.metrics[0].category == "AllMetrics" &&
       azapi_resource.diagnostic_settings["monitor"].retry.interval_seconds == 4 &&
       azapi_resource.lock[0].parent_id == output.resource_id &&
@@ -101,6 +106,7 @@ run "foundry_account_extensions" {
       azapi_resource.role_assignments["reader"].parent_id == output.resource_id &&
       azapi_resource.role_assignments["reader"].name == var.role_assignments["reader"].name &&
       azapi_resource.role_assignments["reader"].body.properties.principalId == var.role_assignments["reader"].principal_id &&
+      azapi_resource.role_assignments["reader"].body.properties.principalType == "ServicePrincipal" &&
       azapi_resource.role_assignments["reader"].body.properties.description == "Read the Foundry account" &&
       endswith(azapi_resource.role_assignments["reader"].body.properties.roleDefinitionId, "/roleDefinitions/acdd72a7-3385-48ef-bd42-f606fba81ae7")
     )
@@ -133,23 +139,65 @@ run "versioned_hsm_key" {
   }
 }
 
-run "versionless_vault_key" {
+run "versioned_openai_vault_key" {
   command = apply
   variables {
     kind                 = "OpenAI"
     managed_identities   = { system_assigned = true }
-    customer_managed_key = { key_vault_key_uri = "https://vault.vault.usgovcloudapi.net/keys/rotate" }
+    customer_managed_key = { key_vault_key_uri = "https://vault.vault.usgovcloudapi.net/keys/rotate/v2" }
   }
   assert {
     condition = (
       azapi_resource.this[0].body.properties.encryption.keyVaultProperties.keyVaultUri == "https://vault.vault.usgovcloudapi.net" &&
-      !contains(keys(azapi_resource.this[0].body.properties.encryption.keyVaultProperties), "keyVersion") &&
+      azapi_resource.this[0].body.properties.encryption.keyVaultProperties.keyVersion == "v2" &&
       !contains(keys(azapi_resource.this[0].body.properties.encryption.keyVaultProperties), "identityClientId") &&
       output.resource.customer_managed_key[0].key_vault_key_id == var.customer_managed_key.key_vault_key_uri &&
       length(data.azapi_resource_action.account_keys) == 0
     )
-    error_message = "A versionless key must not pin a version, invent a public-cloud host or require a user identity."
+    error_message = "OpenAI must preserve the key version and sovereign host without requiring a user identity."
   }
+}
+
+run "reject_versionless_openai_key" {
+  command = plan
+  variables {
+    kind                 = "OpenAI"
+    managed_identities   = { system_assigned = true }
+    customer_managed_key = { key_vault_key_uri = "https://vault.vault.azure.net/keys/example" }
+  }
+  expect_failures = [azapi_resource.this]
+}
+
+run "explicit_log_categories" {
+  command = apply
+  variables {
+    diagnostic_settings = {
+      monitor = {
+        workspace_resource_id = "${var.parent_id}/providers/Microsoft.OperationalInsights/workspaces/logs"
+        logs                  = [{ category = "Audit" }]
+      }
+    }
+  }
+  assert {
+    condition = (
+      { for log in azapi_resource.diagnostic_settings["monitor"].body.properties.logs : log.category => log.enabled } == { Audit = true, RequestResponse = false } &&
+      !azapi_resource.diagnostic_settings["monitor"].body.properties.metrics[0].enabled
+    )
+    error_message = "Fill in unselected categories without enabling extra telemetry or sending category groups."
+  }
+}
+
+run "reject_mixed_log_categories" {
+  command = plan
+  variables {
+    diagnostic_settings = {
+      monitor = {
+        workspace_resource_id = "${var.parent_id}/providers/Microsoft.OperationalInsights/workspaces/logs"
+        logs                  = [{ category_group = "allLogs" }, { category = "Audit" }]
+      }
+    }
+  }
+  expect_failures = [azapi_resource.diagnostic_settings]
 }
 
 run "reject_missing_identity" {

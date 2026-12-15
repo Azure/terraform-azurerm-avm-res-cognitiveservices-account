@@ -69,6 +69,7 @@ variable "cognitive_deployments" {
   type = map(object({
     name                       = string
     rai_policy_name            = optional(string)
+    spillover_deployment_name  = optional(string)
     version_upgrade_option     = optional(string, "OnceNewDefaultVersionAvailable")
     dynamic_throttling_enabled = optional(bool, false)
     tags                       = optional(map(string), null)
@@ -77,6 +78,11 @@ variable "cognitive_deployments" {
       name    = string
       version = optional(string)
     })
+    model_provider_data = optional(object({
+      organization_name = string
+      country_code      = string
+      industry          = string
+    }), null)
     scale = object({
       capacity = optional(number, 1)
       family   = optional(string)
@@ -100,15 +106,24 @@ variable "cognitive_deployments" {
   description = <<-DESCRIPTION
  - `name` - (Required) The name of the Cognitive Services Account Deployment. Changing this forces a new resource to be created.
  - `rai_policy_name` - (Optional) The name of RAI policy.
+ - `spillover_deployment_name` - (Optional) Name of an existing compatible deployment to receive overflow when the source deployment reaches its throughput limit. Provision the target first.
  - `version_upgrade_option` - (Optional) Deployment model version upgrade option. Possible values are `OnceNewDefaultVersionAvailable`, `OnceCurrentVersionExpired`, and `NoAutoUpgrade`. Defaults to `OnceNewDefaultVersionAvailable`. Changing this forces a new resource to be created.
  - `dynamic_throttling_enabled` - (Optional) Whether dynamic throttling is enabled. Defaults to `false`.
  - `tags` - (Optional) Tags for this deployment. Omitted or null tags retain provider defaults; account tags are not inherited. An empty map explicitly selects no tags.
 
  ---
  `model` block supports the following:
- - `format` - (Required) The format of the Cognitive Services Account Deployment model. Changing this forces a new resource to be created. Possible value is `OpenAI`.
+ - `format` - (Required) The format of the Cognitive Services Account Deployment model. Changing this forces a new resource to be created. Common values are `OpenAI` and `Anthropic`.
  - `name` - (Required) The name of the Cognitive Services Account Deployment model. Changing this forces a new resource to be created.
  - `version` - (Optional) The version of Cognitive Services Account Deployment model. If `version` is not specified, the default version of the model at the time will be assigned.
+
+ ---
+ `model_provider_data` block supports the following:
+ - `organization_name` - (Required) The name of the organization accepting the partner model's terms.
+ - `country_code` - (Required) Two-letter country or region code of the organization.
+ - `industry` - (Required) Industry accepted by the provider. Use a lowercase value for Anthropic.
+
+ For Anthropic Claude, submitting this block can accept [Marketplace terms](https://learn.microsoft.com/azure/developer/ai/how-to/deploy-claude-foundry#terms-of-use) and incur charges. Supply accurate information only when authorized. These values are stored in Terraform state. Omit the block for first-party OpenAI models.
 
  ---
  `scale` block supports the following:
@@ -169,7 +184,7 @@ variable "customer_managed_key" {
   description = <<DESCRIPTION
 Encryption key for the account. Omit to use service-managed encryption on new accounts.
 
-- `key_vault_key_uri` - HTTPS Key Vault or Managed HSM key URI. Include a version to pin the key, or omit the version for service-managed rotation where supported.
+- `key_vault_key_uri` - HTTPS Key Vault or Managed HSM key URI. Azure OpenAI requires a version. Supply the new versioned URI after rotation. Omit the version only for services that support versionless keys.
 - `user_assigned_identity` - Optional identity authorized to get, wrap and unwrap the key. Otherwise the account's system identity must already have access.
 - `user_assigned_identity.client_id` - Client ID of that identity. Also assign its resource ID through `managed_identities.user_assigned_resource_ids`.
 DESCRIPTION

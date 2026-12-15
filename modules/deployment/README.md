@@ -38,7 +38,7 @@ The following input variables are required:
 
 ### <a name="input_model"></a> [model](#input\_model)
 
-Description: - `format`  - (Required) The format of the Cognitive Services Account Deployment model. Possible value is `OpenAI`.
+Description: - `format`  - (Required) The format of the Cognitive Services Account Deployment model. Common values are `OpenAI` and `Anthropic`.
 - `name`    - (Required) The name of the Cognitive Services Account Deployment model.
 - `version` - (Optional) The version of Cognitive Services Account Deployment model.
 
@@ -136,6 +136,28 @@ Type: `string`
 
 Default: `null`
 
+### <a name="input_model_provider_data"></a> [model\_provider\_data](#input\_model\_provider\_data)
+
+Description: (Optional) Model-provider attestation data required for supported partner-model deployments (for example, Anthropic Claude). Defaults to `null`, in which case `modelProviderData` is omitted from the deployment request. Not required for first-party `OpenAI` deployments.
+
+ - `organization_name` - (Required) The name of the organization accepting the partner model's terms.
+ - `country_code`      - (Required) Two-letter country or region code of the organization.
+ - `industry`          - (Required) Industry accepted by the provider. Use a lowercase value for Anthropic.
+
+For Anthropic Claude, submitting these values can accept [Marketplace terms](https://learn.microsoft.com/azure/developer/ai/how-to/deploy-claude-foundry#terms-of-use) and incur charges. Only supply accurate values when authorized. These values are stored in Terraform state.
+
+Type:
+
+```hcl
+object({
+    organization_name = string
+    country_code      = string
+    industry          = string
+  })
+```
+
+Default: `null`
+
 ### <a name="input_rai_policy_name"></a> [rai\_policy\_name](#input\_rai\_policy\_name)
 
 Description: (Optional) The name of the RAI policy associated with the deployment.
@@ -152,7 +174,7 @@ Type:
 
 ```hcl
 object({
-    cognitiveservices_accounts_deployments = optional(string, "Microsoft.CognitiveServices/accounts/deployments@2025-06-01")
+    cognitiveservices_accounts_deployments = optional(string, "Microsoft.CognitiveServices/accounts/deployments@2026-05-01")
   })
 ```
 
@@ -177,6 +199,14 @@ object({
     max_interval_seconds = optional(number)
   })
 ```
+
+Default: `null`
+
+### <a name="input_spillover_deployment_name"></a> [spillover\_deployment\_name](#input\_spillover\_deployment\_name)
+
+Description: Name of an existing compatible deployment to receive traffic when this deployment reaches its throughput limit. Provision the target first.
+
+Type: `string`
 
 Default: `null`
 

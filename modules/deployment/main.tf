@@ -10,8 +10,14 @@ resource "azapi_resource" "this" {
         name    = var.model.name
         version = var.model.version
       }
-      raiPolicyName        = var.rai_policy_name
-      versionUpgradeOption = var.version_upgrade_option
+      modelProviderData = var.model_provider_data == null ? null : {
+        organizationName = var.model_provider_data.organization_name
+        countryCode      = var.model_provider_data.country_code
+        industry         = var.model_provider_data.industry
+      }
+      raiPolicyName           = var.rai_policy_name
+      spilloverDeploymentName = var.spillover_deployment_name
+      versionUpgradeOption    = var.version_upgrade_option
     } : k => v if v != null }
     sku = { for k, v in {
       name     = var.scale.type

@@ -109,6 +109,10 @@ resource "azapi_resource" "this" {
       error_message = "Assign the encryption identity through managed_identities before using a customer-managed key."
     }
     precondition {
+      condition     = var.kind == "OpenAI" && var.customer_managed_key != null ? local.key.key_version != null : true
+      error_message = "Azure OpenAI requires a versioned customer_managed_key.key_vault_key_uri. Supply the full /keys/<name>/<version> URI."
+    }
+    precondition {
       condition     = var.kind != "QnAMaker" || (var.qna_runtime_endpoint != null && var.qna_runtime_endpoint != "")
       error_message = "the QnAMaker runtime endpoint `qna_runtime_endpoint` is required when kind is set to `QnAMaker`"
     }
@@ -172,8 +176,24 @@ removed {
   }
 }
 
-# Resource instance keys cannot move into module instance keys generically.
-# Upgrades from root-level deployments require the per-key moves documented in _header.md.
+# Resource instance keys cannot move into module instance keys generically, so
+# un-migrated root-level deployments are forgotten rather than destroyed. Callers
+# migrate them with the per-key moves or imports documented in _header.md.
+removed {
+  from = azapi_resource.cognitive_deployment
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = azurerm_cognitive_deployment.this
+
+  lifecycle {
+    destroy = false
+  }
+}
 
 module "deployment" {
   source   = "./modules/deployment"
@@ -188,9 +208,11 @@ module "deployment" {
   ignore_body_changes        = var.ignore_body_changes.cognitiveservices_accounts_deployments
   location                   = var.location
   lock_id                    = var.deployment_serialization_enabled ? local.resource_id : null
+  model_provider_data        = each.value.model_provider_data
   rai_policy_name            = each.value.rai_policy_name
   resource_types             = var.resource_types.cognitiveservices_accounts_deployments
   retry                      = each.value.retry != null ? each.value.retry : var.retry
+  spillover_deployment_name  = each.value.spillover_deployment_name
   tags                       = each.value.tags
   timeouts                   = each.value.timeouts != null ? each.value.timeouts : var.timeouts
   version_upgrade_option     = each.value.version_upgrade_option

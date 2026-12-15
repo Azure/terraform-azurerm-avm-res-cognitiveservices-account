@@ -88,7 +88,7 @@ resource "azapi_resource_action" "key" {
       }
     }
   }
-  response_export_values = ["properties.keyUri"]
+  response_export_values = ["properties.keyUriWithVersion"]
 }
 
 module "test" {
@@ -100,7 +100,7 @@ module "test" {
   parent_id = azapi_resource.resource_group.id
   sku_name  = "S0"
   customer_managed_key = {
-    key_vault_key_uri = azapi_resource_action.key.output.properties.keyUri
+    key_vault_key_uri = azapi_resource_action.key.output.properties.keyUriWithVersion
     user_assigned_identity = {
       client_id = azapi_resource.identity.output.properties.clientId
     }

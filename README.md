@@ -4,6 +4,8 @@
 
 This module manages Azure Cognitive Services accounts, deployments, RAI policies, project connections and account extensions with AzAPI. New configurations need Terraform 1.11 or later and Azure/azapi 2.12 or later within major version 2. The Registry suffix `/azurerm` does not require the AzureRM provider.
 
+**Breaking release planned for v0.15.0:** v0.14.0 is the last planned release with an AzureRM dependency. Pin `version = "0.14.0"` while preparing the transition. After the AzAPI-only release, fixes and features will target the latest release in accordance with [AVM support policy](https://azure.github.io/Azure-Verified-Modules/spec/SNFR12/). No parallel AzureRM maintenance branch is planned. A caller can still use AzureRM for unrelated resources.
+
 ## Upgrading from v0.14.0 to the AzAPI-only module
 
 This is a breaking input change. Keep the existing module address, account kind, names, map keys and provider scope. First back up the state securely and record `terraform state list`. Keep the old provider configuration available during the handoff if required by the existing state. The runnable examples are for disposable environments, not upgrade configurations.
@@ -24,7 +26,9 @@ diagnostic_settings = {
 }
 ```
 
-Replace `customer_managed_key.key_vault_resource_id`, `key_name` and `key_version` with `key_vault_key_uri`. Use the exact current key URI, including the version if pinned, for the first upgrade. A versionless URI leaves version selection to the service. Use the full vault or Managed HSM host for your cloud. Replace `user_assigned_identity.resource_id` inside the key object with `user_assigned_identity.client_id` and continue to assign the identity's resource ID separately:
+The identity running Terraform needs `Microsoft.Insights/diagnosticSettingsCategories/read` on the account when configuring diagnostics. Choose either log categories or log groups in each setting. The module explicitly disables unselected entries returned by Azure.
+
+Replace `customer_managed_key.key_vault_resource_id`, `key_name` and `key_version` with `key_vault_key_uri`. Use the exact current versioned URI for the first upgrade, even if the old module looked up the latest key for you. Azure OpenAI requires `https://<vault-host>/keys/<name>/<version>`. When rotating a key, update the URI and verify the new version on the account before retiring the old one. Use the full vault or Managed HSM host for your cloud. Replace `user_assigned_identity.resource_id` inside the key object with `user_assigned_identity.client_id` and continue to assign the identity's resource ID separately:
 
 ```hcl
 customer_managed_key = {
@@ -44,7 +48,7 @@ Preserve any other assigned identities. Grant the identity get, wrap and unwrap 
 | --- | --- |
 | `azapi_resource.this[0]` or `azapi_resource.ai_service[0]` | Unchanged, including deployment, RAI policy and connection module addresses. |
 | `azurerm_monitor_diagnostic_setting.this["monitor"]` | Moved to `azapi_resource.diagnostic_settings["monitor"]` for each existing key. |
-| `azurerm_role_assignment.this["reader"]` | Moved to `azapi_resource.role_assignments["reader"]`. Existing UUIDs are retained; `name` applies on creation only. Specify `principal_type` when needed; `skip_service_principal_aad_check` has no AzAPI effect. |
+| `azurerm_role_assignment.this["reader"]` | Moved to `azapi_resource.role_assignments["reader"]`. Existing UUIDs are retained; `name` applies on creation only. For account assignments, `skip_service_principal_aad_check = true` defaults the principal type to `ServicePrincipal` unless you specify `principal_type`. |
 | `azurerm_management_lock.this[0]` | Moved to `azapi_resource.lock[0]`, retaining the previous default name and notes. |
 | `module.private_endpoint_interfaces` | Moved to `module.avm_interfaces`, including generated private endpoint assignment UUIDs. |
 | `azurerm_cognitive_account_customer_managed_key.this[0]` | Forgotten with `destroy = false`. There is no separate ARM resource to import. Never destroy the old binding to migrate it. |
@@ -231,9 +235,25 @@ The private-endpoint example now uses published AVM Virtual Network `0.23.0` ins
 
 ## Migration guide for deployments and RAI policies
 
-Version 0.11.1 extracted root-level deployment and RAI policy resources into keyed submodules. Terraform cannot generically move resource instance keys into module instance keys. The former module-level `moved` blocks did not preserve these addresses and have been removed. Removing them alone does **not** prevent recreation: callers with old addresses must declare one move per instance.
+Version 0.11.1 moved deployments and RAI policies from root-level resources into keyed submodules. Terraform cannot move resource instance keys into module instance keys generically, so callers with older state must declare one move per instance.
 
-Before upgrading, back up your state using your backend's supported backup mechanism and inspect it with `terraform state list`. If it contains root-level AzAPI deployment or policy resources, add per-key moves to your calling configuration:
+For the three legacy root resource addresses below, the module now plans to forget the old binding instead of deleting the live object. This is not an automatic move. Terraform can still plan a conflicting create at the new address. **Do not apply a forget/create plan.** The two intermediate addresses are not protected and require explicit moves before upgrading.
+
+Check `terraform state list` for these addresses:
+
+| Address in state | Written by |
+|---|---|
+| `module.<name>.azapi_resource.cognitive_deployment["<key>"]` | v0.11.0 and earlier |
+| `module.<name>.azapi_resource.rai_policy["<key>"]` | v0.11.0 and earlier |
+| `module.<name>.azurerm_cognitive_deployment.this["<key>"]` | Earlier AzureRM-based versions |
+| `module.<name>.module.deployment.azapi_resource.this["<key>"]` | v0.11.1 or v0.12.0, after a refresh-only or targeted apply |
+| `module.<name>.module.rai_policy.azapi_resource.this["<key>"]` | v0.11.1 or v0.12.0, after a refresh-only or targeted apply |
+
+The current addresses are `module.<name>.module.deployment["<key>"].azapi_resource.this` and `module.<name>.module.rai_policy["<key>"].azapi_resource.this`. If your state only contains these, no action is needed.
+
+### Option 1: Move state before upgrading (recommended)
+
+Back up your state using your backend's supported mechanism. Then add one `moved` block per instance to your calling configuration:
 
 ```hcl
 moved {
@@ -247,11 +267,57 @@ moved {
 }
 ```
 
-Replace the module path and keys with the exact addresses from your state, including any instance keys on the calling module. Keep these moves in your configuration until every workspace has migrated. If state is already at the keyed submodule addresses, no move is needed.
+This PowerShell snippet prints moves for the specified module instance only. Set the prefix to its exact address, including any instance keys. Inspect the output against your inventory and add it to the caller; the snippet does not change state.
 
-If you previously followed a plan that moved state to an intermediate address such as `module.cognitive_service.module.deployment.azapi_resource.this["gpt-4o"]`, use that exact address as the source instead. State still using `azurerm_cognitive_deployment.this` requires a provider migration as well; do not use `terraform state mv` between different resource types.
+```pwsh
+$account = 'module.cognitive_service'
+$prefix = [regex]::Escape($account)
+$addresses = terraform state list
+if ($LASTEXITCODE -ne 0) { throw 'Cannot list Terraform state.' }
+foreach ($address in $addresses) {
+  if ($address -cmatch ('^' + $prefix + '\.(?:azapi_resource\.cognitive_deployment|azurerm_cognitive_deployment\.this|module\.deployment\.azapi_resource\.this)\[(?<k>".*")\]$')) {
+    "moved {`n  from = $address`n  to   = ${account}.module.deployment[$($Matches.k)].azapi_resource.this`n}"
+  } elseif ($address -cmatch ('^' + $prefix + '\.(?:azapi_resource\.rai_policy|module\.rai_policy\.azapi_resource\.this)\[(?<k>".*")\]$')) {
+    "moved {`n  from = $address`n  to   = ${account}.module.rai_policy[$($Matches.k)].azapi_resource.this`n}"
+  }
+}
+```
 
-Review the upgrade plan before applying. There must be no deployment or policy creations, deletions or replacements caused by the address change. Stop if Terraform proposes recreation. A real-state upgrade and subsequent no-change plan are required before rolling this migration out to production.
+Moves from `azurerm_cognitive_deployment.this` rely on the AzAPI provider's cross-type state move. Do not use `terraform state mv` between different resource types. Keep the moves in your configuration until every workspace has migrated.
+
+### Option 2: Import after the module forgot the old addresses
+
+If an earlier apply failed with `Resource already exists`, run `terraform state list` again. Only import live objects missing from both old and new addresses. Use the exact instance keys and resource names for those objects:
+
+```hcl
+locals {
+  account_id = "/subscriptions/<subscription-id>/resourceGroups/<resource-group>/providers/Microsoft.CognitiveServices/accounts/<account-name>"
+}
+
+import {
+  for_each = local.cognitive_deployments # The same map passed to cognitive_deployments
+  to       = module.cognitive_service.module.deployment[each.key].azapi_resource.this
+  id       = "${local.account_id}/deployments/${each.value.name}?api-version=2026-05-01"
+}
+
+import {
+  for_each = local.rai_policies # The same map passed to rai_policies
+  to       = module.cognitive_service.module.rai_policy[each.key].azapi_resource.this
+  id       = "${local.account_id}/raiPolicies/${each.value.name}?api-version=2024-10-01"
+}
+```
+
+Every key must already exist in Azure, so add new deployments in a separate apply. Match the API versions to any overrides. Remove the import blocks after the import succeeds.
+
+This option does not apply to the intermediate `module.deployment.azapi_resource.this["<key>"]` and `module.rai_policy.azapi_resource.this["<key>"]` addresses. Terraform still plans to destroy those, so use Option 1 for them.
+
+### Review the upgrade plan
+
+- Stop if the plan destroys or replaces any deployment or policy.
+- Stop if the plan forgets a deployment or policy and creates it again. Add the moves from Option 1 first.
+- After the migration, run a second plan. It must show no deployment or policy changes.
+
+Removing a key from `cognitive_deployments` or `rai_policies` in the same apply as an upgrade from old state leaves that object in Azure, no longer managed. Delete it separately if you no longer need it. Test the upgrade on a non-production workspace before rolling it out to production.
 
 ## Migrating from terraform-azurerm-openai
 
@@ -269,7 +335,7 @@ Inventory the existing state and Azure resource IDs before changing configuratio
 
 Supply the existing resource group's full ARM ID as `parent_id` and set `kind = "OpenAI"`. Explicitly configure the current `name` and `custom_subdomain_name`; the old module's randomly generated defaults are not regenerated with the same values.
 
-The old account address is `module.openai.azurerm_cognitive_account.this`; the new account address is `module.cognitive_service.azapi_resource.this[0]`. Old deployment addresses are `module.openai.azurerm_cognitive_deployment.this["<key>"]`; new ones are `module.cognitive_service.module.deployment["<key>"].azapi_resource.this`. The deployment/RAI policy moves above address an AzAPI-to-AzAPI upgrade only and do not establish this cross-provider migration.
+The old account address is `module.openai.azurerm_cognitive_account.this`; the new account address is `module.cognitive_service.azapi_resource.this[0]`. Old deployment addresses are `module.openai.azurerm_cognitive_deployment.this["<key>"]`; new ones are `module.cognitive_service.module.deployment["<key>"].azapi_resource.this`. The deployment and RAI policy moves above cover addresses written by earlier versions of this module only. They do not establish a migration from `module.openai`.
 
 Use a provider-supported declarative move only after verifying support for the exact resource types and provider versions. Otherwise, plan a controlled state handoff: remove the old address from management without destroying Azure resources, then import the same resource ID at the new address. Never apply a plan that destroys the old resource to create the new one. Do not keep both addresses managing the same Azure object.
 
@@ -305,12 +371,14 @@ The following resources are used by this module:
 - [azapi_resource.this](https://registry.terraform.io/providers/Azure/azapi/latest/docs/resources/resource) (resource)
 - [random_string.default_custom_subdomain_name_suffix](https://registry.terraform.io/providers/hashicorp/random/latest/docs/resources/string) (resource)
 - [terraform_data.telemetry](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) (resource)
+- [time_sleep.lock_removal](https://registry.terraform.io/providers/hashicorp/time/latest/docs/resources/sleep) (resource)
 - [time_sleep.wait_account_creation](https://registry.terraform.io/providers/hashicorp/time/latest/docs/resources/sleep) (resource)
 - [time_sleep.wait_ai_service_creation](https://registry.terraform.io/providers/hashicorp/time/latest/docs/resources/sleep) (resource)
 - [azapi_client_config.telemetry](https://registry.terraform.io/providers/Azure/azapi/latest/docs/data-sources/client_config) (data source)
 - [azapi_resource.existing_private_endpoints](https://registry.terraform.io/providers/Azure/azapi/latest/docs/data-sources/resource) (data source)
 - [azapi_resource_action.account_keys](https://registry.terraform.io/providers/Azure/azapi/latest/docs/data-sources/resource_action) (data source)
 - [azapi_resource_action.ai_service_account_keys](https://registry.terraform.io/providers/Azure/azapi/latest/docs/data-sources/resource_action) (data source)
+- [azapi_resource_list.diagnostic_categories](https://registry.terraform.io/providers/Azure/azapi/latest/docs/data-sources/resource_list) (data source)
 
 <!-- markdownlint-disable MD013 -->
 ## Required Inputs
@@ -389,15 +457,24 @@ Default: `[]`
 
 Description: - `name` - (Required) The name of the Cognitive Services Account Deployment. Changing this forces a new resource to be created.
 - `rai_policy_name` - (Optional) The name of RAI policy.
+- `spillover_deployment_name` - (Optional) Name of an existing compatible deployment to receive overflow when the source deployment reaches its throughput limit. Provision the target first.
 - `version_upgrade_option` - (Optional) Deployment model version upgrade option. Possible values are `OnceNewDefaultVersionAvailable`, `OnceCurrentVersionExpired`, and `NoAutoUpgrade`. Defaults to `OnceNewDefaultVersionAvailable`. Changing this forces a new resource to be created.
 - `dynamic_throttling_enabled` - (Optional) Whether dynamic throttling is enabled. Defaults to `false`.
 - `tags` - (Optional) Tags for this deployment. Omitted or null tags retain provider defaults; account tags are not inherited. An empty map explicitly selects no tags.
 
 ---
 `model` block supports the following:
-- `format` - (Required) The format of the Cognitive Services Account Deployment model. Changing this forces a new resource to be created. Possible value is `OpenAI`.
+- `format` - (Required) The format of the Cognitive Services Account Deployment model. Changing this forces a new resource to be created. Common values are `OpenAI` and `Anthropic`.
 - `name` - (Required) The name of the Cognitive Services Account Deployment model. Changing this forces a new resource to be created.
 - `version` - (Optional) The version of Cognitive Services Account Deployment model. If `version` is not specified, the default version of the model at the time will be assigned.
+
+---
+`model_provider_data` block supports the following:
+- `organization_name` - (Required) The name of the organization accepting the partner model's terms.
+- `country_code` - (Required) Two-letter country or region code of the organization.
+- `industry` - (Required) Industry accepted by the provider. Use a lowercase value for Anthropic.
+
+For Anthropic Claude, submitting this block can accept [Marketplace terms](https://learn.microsoft.com/azure/developer/ai/how-to/deploy-claude-foundry#terms-of-use) and incur charges. Supply accurate information only when authorized. These values are stored in Terraform state. Omit the block for first-party OpenAI models.
 
 ---
 `scale` block supports the following:
@@ -426,6 +503,7 @@ Type:
 map(object({
     name                       = string
     rai_policy_name            = optional(string)
+    spillover_deployment_name  = optional(string)
     version_upgrade_option     = optional(string, "OnceNewDefaultVersionAvailable")
     dynamic_throttling_enabled = optional(bool, false)
     tags                       = optional(map(string), null)
@@ -434,6 +512,11 @@ map(object({
       name    = string
       version = optional(string)
     })
+    model_provider_data = optional(object({
+      organization_name = string
+      country_code      = string
+      industry          = string
+    }), null)
     scale = object({
       capacity = optional(number, 1)
       family   = optional(string)
@@ -485,7 +568,7 @@ Default: `null`
 
 Description: Encryption key for the account. Omit to use service-managed encryption on new accounts.
 
-- `key_vault_key_uri` - HTTPS Key Vault or Managed HSM key URI. Include a version to pin the key, or omit the version for service-managed rotation where supported.
+- `key_vault_key_uri` - HTTPS Key Vault or Managed HSM key URI. Azure OpenAI requires a version. Supply the new versioned URI after rotation. Omit the version only for services that support versionless keys.
 - `user_assigned_identity` - Optional identity authorized to get, wrap and unwrap the key. Otherwise the account's system identity must already have access.
 - `user_assigned_identity.client_id` - Client ID of that identity. Also assign its resource ID through `managed_identities.user_assigned_resource_ids`.
 
@@ -1028,6 +1111,7 @@ Description: AzAPI overrides for owned resources and child modules. Existing API
 - `authorization_role_assignments` - Account and private endpoint role assignments.
 - `authorization_locks` - Account and private endpoint locks.
 - `insights_diagnostic_settings` - Resource type/API version overrides for diagnostic settings.
+- `insights_diagnostic_settings_categories` - Resource type/API version for listing the account's diagnostic categories.
 - `cognitiveservices_accounts_deployments` - Deployment child controls.
 - `cognitiveservices_accounts_deployments.cognitiveservices_accounts_deployments` - Resource type/API version overrides for deployments.
 - `cognitiveservices_accounts_rai_policies` - RAI policy child controls.
@@ -1045,7 +1129,8 @@ object({
     authorization_role_assignments                    = optional(string, "Microsoft.Authorization/roleAssignments@2022-04-01")
     authorization_locks                               = optional(string, "Microsoft.Authorization/locks@2020-05-01")
 
-    insights_diagnostic_settings = optional(string, "Microsoft.Insights/diagnosticSettings@2021-05-01-preview")
+    insights_diagnostic_settings            = optional(string, "Microsoft.Insights/diagnosticSettings@2021-05-01-preview")
+    insights_diagnostic_settings_categories = optional(string, "Microsoft.Insights/diagnosticSettingsCategories@2021-05-01-preview")
     cognitiveservices_accounts_deployments = optional(object({
       cognitiveservices_accounts_deployments = optional(string)
     }), {})

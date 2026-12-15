@@ -1,4 +1,12 @@
-# Upgrades from root-level policies require consumer-declared per-key moves.
+# Un-migrated root-level policies are forgotten rather than destroyed. Callers
+# migrate them with the per-key moves or imports documented in _header.md.
+removed {
+  from = azapi_resource.rai_policy
+
+  lifecycle {
+    destroy = false
+  }
+}
 
 module "rai_policy" {
   source   = "./modules/rai_policy"

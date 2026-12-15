@@ -5,7 +5,7 @@ variable "model" {
     version = optional(string)
   })
   description = <<-DESCRIPTION
- - `format`  - (Required) The format of the Cognitive Services Account Deployment model. Possible value is `OpenAI`.
+ - `format`  - (Required) The format of the Cognitive Services Account Deployment model. Common values are `OpenAI` and `Anthropic`.
  - `name`    - (Required) The name of the Cognitive Services Account Deployment model.
  - `version` - (Optional) The version of Cognitive Services Account Deployment model.
 DESCRIPTION
@@ -81,6 +81,35 @@ variable "lock_id" {
   description = "(Optional) Resource ID used as a mutex to serialize deployment operations. When set, the parent Cognitive Services Account ID is typically used so AzAPI serializes create/update operations across sibling deployments."
 }
 
+variable "model_provider_data" {
+  type = object({
+    organization_name = string
+    country_code      = string
+    industry          = string
+  })
+  default     = null
+  description = <<-DESCRIPTION
+(Optional) Model-provider attestation data required for supported partner-model deployments (for example, Anthropic Claude). Defaults to `null`, in which case `modelProviderData` is omitted from the deployment request. Not required for first-party `OpenAI` deployments.
+
+ - `organization_name` - (Required) The name of the organization accepting the partner model's terms.
+ - `country_code`      - (Required) Two-letter country or region code of the organization.
+ - `industry`          - (Required) Industry accepted by the provider. Use a lowercase value for Anthropic.
+
+For Anthropic Claude, submitting these values can accept [Marketplace terms](https://learn.microsoft.com/azure/developer/ai/how-to/deploy-claude-foundry#terms-of-use) and incur charges. Only supply accurate values when authorized. These values are stored in Terraform state.
+DESCRIPTION
+
+  validation {
+    condition = var.model_provider_data == null ? true : try(
+      trimspace(var.model_provider_data.organization_name) != "" &&
+      can(regex("^[A-Za-z]{2}$", var.model_provider_data.country_code)) &&
+      trimspace(var.model_provider_data.industry) != "" &&
+      (lower(var.model.format) != "anthropic" || var.model_provider_data.industry == lower(var.model_provider_data.industry)),
+      false
+    )
+    error_message = "Supply an organization name, a two-letter country code and an industry. Anthropic requires a lowercase industry."
+  }
+}
+
 variable "rai_policy_name" {
   type        = string
   default     = null
@@ -103,6 +132,17 @@ Retry configuration applied to the `azapi_resource` managed by this submodule. D
 
 See <https://registry.terraform.io/providers/Azure/azapi/latest/docs/resources/resource#retry> for full semantics.
 DESCRIPTION
+}
+
+variable "spillover_deployment_name" {
+  type        = string
+  default     = null
+  description = "Name of an existing compatible deployment to receive traffic when this deployment reaches its throughput limit. Provision the target first."
+
+  validation {
+    condition     = var.spillover_deployment_name == null ? true : trimspace(var.spillover_deployment_name) != "" && lower(var.spillover_deployment_name) != lower(var.name)
+    error_message = "Use the name of a different deployment as the spillover target."
+  }
 }
 
 variable "tags" {

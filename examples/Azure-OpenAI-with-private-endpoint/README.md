@@ -64,6 +64,12 @@ resource "azapi_resource" "zone" {
   type                   = "Microsoft.Network/privateDnsZones@2024-06-01"
   body                   = {}
   response_export_values = []
+  # The link DELETE can finish before the zone stops reporting the child.
+  retry = {
+    error_message_regex  = ["Cannot delete resource while nested resources exist"]
+    interval_seconds     = 5
+    max_interval_seconds = 30
+  }
 }
 
 resource "azapi_resource" "link" {

@@ -13,6 +13,30 @@ locals {
 }
 
 locals {
+  # Azure returns disabled entries too. Preserve configured entries and add only missing ones.
+  diagnostic_categories = flatten(data.azapi_resource_list.diagnostic_categories[*].output.categories)
+  log_categories        = toset([for c in local.diagnostic_categories : c.name if c.category_type == "Logs"])
+  log_groups            = toset(flatten([for c in local.diagnostic_categories : coalesce(c.groups, []) if c.category_type == "Logs"]))
+  metric_categories     = toset([for c in local.diagnostic_categories : c.name if c.category_type == "Metrics"])
+  use_log_groups        = { for k, v in var.diagnostic_settings : k => anytrue([for log in v.logs : log.category_group != null]) }
+  diagnostic_settings = { for k, v in var.diagnostic_settings : k => merge(v, {
+    logs = concat(tolist(v.logs), [
+      for name in setsubtract(local.use_log_groups[k] ? local.log_groups : local.log_categories, [for log in v.logs : log.category_group != null ? log.category_group : log.category]) : {
+        category       = local.use_log_groups[k] ? null : name
+        category_group = local.use_log_groups[k] ? name : null
+        enabled        = false
+      }
+    ])
+    metrics = concat(tolist(v.metrics), [
+      for name in setsubtract(local.metric_categories, [for metric in v.metrics : metric.category]) : {
+        category = name
+        enabled  = false
+      }
+    ])
+  }) }
+}
+
+locals {
   resource_group_name    = split("/", var.parent_id)[4]
   sensitive_body_index   = local.sensitive_body_present ? 0 : 1
   sensitive_body_present = nonsensitive(anytrue([for item in local.sensitive_inputs : item != null]))

@@ -107,7 +107,8 @@ variable "resource_types" {
     authorization_role_assignments                    = optional(string, "Microsoft.Authorization/roleAssignments@2022-04-01")
     authorization_locks                               = optional(string, "Microsoft.Authorization/locks@2020-05-01")
 
-    insights_diagnostic_settings = optional(string, "Microsoft.Insights/diagnosticSettings@2021-05-01-preview")
+    insights_diagnostic_settings            = optional(string, "Microsoft.Insights/diagnosticSettings@2021-05-01-preview")
+    insights_diagnostic_settings_categories = optional(string, "Microsoft.Insights/diagnosticSettingsCategories@2021-05-01-preview")
     cognitiveservices_accounts_deployments = optional(object({
       cognitiveservices_accounts_deployments = optional(string)
     }), {})
@@ -128,6 +129,7 @@ AzAPI overrides for owned resources and child modules. Existing API-version defa
 - `authorization_role_assignments` - Account and private endpoint role assignments.
 - `authorization_locks` - Account and private endpoint locks.
 - `insights_diagnostic_settings` - Resource type/API version overrides for diagnostic settings.
+- `insights_diagnostic_settings_categories` - Resource type/API version for listing the account's diagnostic categories.
 - `cognitiveservices_accounts_deployments` - Deployment child controls.
 - `cognitiveservices_accounts_deployments.cognitiveservices_accounts_deployments` - Resource type/API version overrides for deployments.
 - `cognitiveservices_accounts_rai_policies` - RAI policy child controls.
