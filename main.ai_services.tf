@@ -8,7 +8,7 @@ resource "azapi_resource" "ai_service" {
 
   location  = var.location
   name      = var.name
-  parent_id = local.parent_id
+  parent_id = var.parent_id
   type      = var.resource_types.cognitiveservices_accounts
   body = { for k, v in {
     kind = "AIServices"
@@ -32,6 +32,7 @@ resource "azapi_resource" "ai_service" {
         } : null
       },
       { for k, v in {
+        encryption                    = local.encryption
         allowProjectManagement        = var.allow_project_management
         allowedFqdnList               = try(length(var.fqdns) > 0 ? var.fqdns : null, null)
         associatedProjects            = var.associated_projects
@@ -60,16 +61,17 @@ resource "azapi_resource" "ai_service" {
     )
   } : k => v if v != null }
   ignore_body_changes       = length(var.ignore_body_changes.cognitiveservices_accounts) > 0 ? var.ignore_body_changes.cognitiveservices_accounts : null
+  response_export_values    = ["properties.endpoint"]
   retry                     = var.retry
   schema_validation_enabled = false
   tags                      = var.tags
 
   dynamic "identity" {
-    for_each = (var.managed_identities.system_assigned || length(var.managed_identities.user_assigned_resource_ids) > 0) ? ["identity"] : []
+    for_each = module.avm_interfaces.managed_identities_azapi[*]
 
     content {
-      type         = var.managed_identities.system_assigned && length(var.managed_identities.user_assigned_resource_ids) > 0 ? "SystemAssigned, UserAssigned" : length(var.managed_identities.user_assigned_resource_ids) > 0 ? "UserAssigned" : "SystemAssigned"
-      identity_ids = var.managed_identities.user_assigned_resource_ids
+      type         = identity.value.type
+      identity_ids = identity.value.identity_ids
     }
   }
 
@@ -85,34 +87,14 @@ resource "azapi_resource" "ai_service" {
   }
 
   lifecycle {
+    precondition {
+      condition     = var.customer_managed_key == null ? true : var.customer_managed_key.user_assigned_identity == null ? var.managed_identities.system_assigned : length(var.managed_identities.user_assigned_resource_ids) > 0
+      error_message = "Assign the encryption identity through managed_identities before using a customer-managed key."
+    }
     ignore_changes = [
       body.properties.apiProperties,
       body.properties.apiProperties.qnaAzureSearchEndpointKey,
-      body.properties.encryption
     ]
-  }
-}
-
-locals {
-  ai_service_encryption = var.is_hsm_key && var.customer_managed_key != null ? {
-    keySource = "Microsoft.KeyVault"
-    keyVaultProperties = {
-      identityClientId = local.managed_key_identity_client_id
-      keyName          = data.azurerm_key_vault_managed_hardware_security_module_key.this[0].name
-      keyVaultUri      = data.azurerm_key_vault_managed_hardware_security_module.this[0].hsm_uri
-      keyVersion       = data.azurerm_key_vault_managed_hardware_security_module_key.this[0].version
-    }
-    } : {
-    keySource          = "Microsoft.CognitiveServices"
-    keyVaultProperties = null
-  }
-}
-
-resource "terraform_data" "ai_service_hsm_key_trigger" {
-  count = var.kind == "AIServices" && var.is_hsm_key ? 1 : 0
-
-  triggers_replace = {
-    encryption = local.ai_service_encryption
   }
 }
 
@@ -126,53 +108,16 @@ resource "time_sleep" "wait_ai_service_creation" {
   ]
 }
 
-resource "azapi_update_resource" "ai_service_hsm_key" {
-  count = var.kind == "AIServices" && var.is_hsm_key ? 1 : 0
-
-  resource_id = azapi_resource.ai_service[0].id
-  type        = var.resource_types.cognitiveservices_accounts
-  body = {
-    properties = {
-      apiProperties = null
-      encryption    = local.ai_service_encryption
-    }
-  }
-  ignore_missing_property = true
-  retry                   = var.retry
-
-  dynamic "timeouts" {
-    for_each = var.timeouts == null ? [] : [var.timeouts]
-
-    content {
-      create = timeouts.value.create
-      delete = timeouts.value.delete
-      read   = timeouts.value.read
-      update = timeouts.value.update
-    }
-  }
-
-  lifecycle {
-    ignore_changes = all
-    replace_triggered_by = [
-      terraform_data.ai_service_hsm_key_trigger
-    ]
-  }
-  depends_on = [
-    azapi_resource.ai_service,
-    terraform_data.ai_service_hsm_key_trigger,
-    time_sleep.wait_ai_service_creation,
-  ]
-}
-
 data "azapi_resource_action" "ai_service_account_keys" {
   count = var.kind == "AIServices" && coalesce(var.local_auth_enabled, true) ? 1 : 0
 
   action                           = "listKeys"
   resource_id                      = azapi_resource.ai_service[0].id
   type                             = azapi_resource.ai_service[0].type
-  sensitive_response_export_values = ["*"]
+  response_export_values           = []
+  sensitive_response_export_values = ["key1", "key2"]
 
   depends_on = [
-    azapi_update_resource.ai_service_hsm_key,
+    time_sleep.wait_ai_service_creation,
   ]
 }

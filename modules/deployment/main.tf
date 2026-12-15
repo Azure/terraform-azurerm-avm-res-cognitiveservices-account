@@ -1,7 +1,7 @@
 resource "azapi_resource" "this" {
   name      = var.name
   parent_id = var.parent_id
-  type      = "Microsoft.CognitiveServices/accounts/deployments@2025-06-01"
+  type      = var.resource_types.cognitiveservices_accounts_deployments
   body = {
     properties = { for k, v in {
       dynamicThrottlingEnabled = var.dynamic_throttling_enabled
@@ -21,7 +21,9 @@ resource "azapi_resource" "this" {
       tier     = var.scale.tier
     } : k => v if v != null }
   }
+  ignore_body_changes       = length(var.ignore_body_changes.cognitiveservices_accounts_deployments) > 0 ? var.ignore_body_changes.cognitiveservices_accounts_deployments : null
   locks                     = var.lock_id != null ? [var.lock_id] : null
+  response_export_values    = []
   retry                     = var.retry
   schema_validation_enabled = false
   tags                      = var.tags

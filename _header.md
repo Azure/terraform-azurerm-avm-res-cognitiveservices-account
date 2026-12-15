@@ -1,6 +1,54 @@
 # terraform-azurerm-avm-res-cognitiveservices-account
 
-This Terraform module is designed to manage Azure Cognitive Services. It provides a comprehensive set of variables and resources to configure and deploy Cognitive Services in Azure.
+This module manages Azure Cognitive Services accounts, deployments, RAI policies, project connections and account extensions with AzAPI. New configurations need Terraform 1.11 or later and Azure/azapi 2.12 or later within major version 2. The Registry suffix `/azurerm` does not require the AzureRM provider.
+
+## Upgrading from v0.14.0 to the AzAPI-only module
+
+This is a breaking input change. Keep the existing module address, account kind, names, map keys and provider scope. First back up the state securely and record `terraform state list`. Keep the old provider configuration available during the handoff if required by the existing state. The runnable examples are for disposable environments, not upgrade configurations.
+
+Remove deprecated `multiplier` and `randomization_factor` fields from account, deployment and RAI policy retry inputs. Use `error_message_regex`, `interval_seconds` and `max_interval_seconds`. Private endpoints retain their provisioning-state retry when no override is supplied.
+
+### Diagnostics and encryption
+
+Replace `log_categories` with `logs` entries using `category`, `log_groups` with `logs` entries using `category_group`, and `metric_categories` with `metrics` entries using `category`. Supply at least one log or metric per setting. The previous implicit collection of all logs and metrics must now be explicit:
+
+```hcl
+diagnostic_settings = {
+  monitor = {
+    workspace_resource_id = var.workspace_id
+    logs                  = [{ category_group = "allLogs" }]
+    metrics               = [{ category = "AllMetrics" }]
+  }
+}
+```
+
+Replace `customer_managed_key.key_vault_resource_id`, `key_name` and `key_version` with `key_vault_key_uri`. Use the exact current key URI, including the version if pinned, for the first upgrade. A versionless URI leaves version selection to the service. Use the full vault or Managed HSM host for your cloud. Replace `user_assigned_identity.resource_id` inside the key object with `user_assigned_identity.client_id` and continue to assign the identity's resource ID separately:
+
+```hcl
+customer_managed_key = {
+  key_vault_key_uri      = var.key_uri
+  user_assigned_identity = { client_id = var.identity_client_id }
+}
+managed_identities = {
+  user_assigned_resource_ids = [var.identity_resource_id]
+}
+```
+
+Preserve any other assigned identities. Grant the identity get, wrap and unwrap permissions before provisioning. For an existing authorized system identity, omit `user_assigned_identity` and set `managed_identities.system_assigned = true`. `is_hsm_key` selects the legacy HSM output shape only. The account now owns `properties.encryption`; do not ignore that path during migration. Do not remove the key input to attempt a switch to platform-managed encryption.
+
+### State handoff
+
+| Existing address relative to the account module | Handoff |
+| --- | --- |
+| `azapi_resource.this[0]` or `azapi_resource.ai_service[0]` | Unchanged, including deployment, RAI policy and connection module addresses. |
+| `azurerm_monitor_diagnostic_setting.this["monitor"]` | Moved to `azapi_resource.diagnostic_settings["monitor"]` for each existing key. |
+| `azurerm_role_assignment.this["reader"]` | Moved to `azapi_resource.role_assignments["reader"]`. Existing UUIDs are retained; `name` applies on creation only. Specify `principal_type` when needed; `skip_service_principal_aad_check` has no AzAPI effect. |
+| `azurerm_management_lock.this[0]` | Moved to `azapi_resource.lock[0]`, retaining the previous default name and notes. |
+| `module.private_endpoint_interfaces` | Moved to `module.avm_interfaces`, including generated private endpoint assignment UUIDs. |
+| `azurerm_cognitive_account_customer_managed_key.this[0]` | Forgotten with `destroy = false`. There is no separate ARM resource to import. Never destroy the old binding to migrate it. |
+| `azapi_update_resource.ai_service_hsm_key[0]` and `terraform_data.ai_service_hsm_key_trigger[0]` | Retired. Removing the update resource does not delete the account or reset Azure properties. Confirm the same key is configured inline. |
+
+Run `terraform init -upgrade`, then inspect `terraform plan -out=upgrade.tfplan` in an isolated non-production environment. Verify moves, unchanged role UUIDs, diagnostic destinations, encryption key and identity, account ID and project connections. Stop on any unexpected deletion, replacement, change of encryption or loss of logging. Do not use `terraform state mv` across provider types. Only after review, apply the saved plan, verify Azure readback, then require `terraform plan -detailed-exitcode` to return 0. Remove the legacy provider only when no state still needs it. Mocked tests do not establish a no-replacement upgrade against applied Azure state.
 
 ## Project connections (preview)
 
@@ -47,13 +95,12 @@ primary resource; it is not selected through the account collection.
 
 `resource_types.cognitiveservices_accounts` retains the account API default
 `2025-06-01`; the matching `ignore_body_changes` list defaults to empty and adds
-no ignores. Both account variants share these controls; the existing HSM
-encryption updater shares the API control only because its provider resource does
-not support `ignore_body_changes`. Matching controls for existing private endpoints,
-DNS zone groups, private endpoint role assignments and locks retain the exact API
-defaults from the pinned interfaces module and add no ignores by default. Existing
-static lifecycle ignores are preserved. These controls do not retrofit the
-deployment or RAI-policy interfaces or create any additional resources.
+no ignores. Both account variants share these controls. Account diagnostics,
+role assignments, locks, private endpoints and DNS groups have their own controls.
+Deployment, RAI policy and project connection overrides are nested by child type.
+When composing Foundry, use the ordinary child for Storage and Cosmos DB and the
+name-preserving child for an existing Search connection that ignores name drift.
+Keep the project's own dependency ordering and RBAC in the composing module.
 
 ### Example: use the connection child through the account module
 

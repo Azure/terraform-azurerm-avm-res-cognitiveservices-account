@@ -20,6 +20,11 @@ variable "parent_id" {
   type        = string
   description = "(Required) The resource ID of the parent Cognitive Services / AI Services account that owns this RAI policy."
   nullable    = false
+
+  validation {
+    condition     = can(provider::azapi::parse_resource_id("Microsoft.CognitiveServices/accounts", var.parent_id))
+    error_message = "`parent_id` must be a Cognitive Services account resource ID."
+  }
 }
 
 variable "content_filters" {
@@ -83,8 +88,6 @@ variable "retry" {
     error_message_regex  = optional(list(string))
     interval_seconds     = optional(number)
     max_interval_seconds = optional(number)
-    multiplier           = optional(number)
-    randomization_factor = optional(number)
   })
   default     = null
   description = <<DESCRIPTION
@@ -93,8 +96,6 @@ Retry configuration applied to the `azapi_resource` managed by this submodule. D
 - `error_message_regex`  - (Optional) A list of regex patterns matching error messages that trigger a retry.
 - `interval_seconds`     - (Optional) Initial interval between retries in seconds.
 - `max_interval_seconds` - (Optional) Maximum interval between retries in seconds.
-- `multiplier`           - (Optional) The multiplier applied to the retry interval after each attempt.
-- `randomization_factor` - (Optional) The randomization factor applied to the retry interval.
 
 See <https://registry.terraform.io/providers/Azure/azapi/latest/docs/resources/resource#retry> for full semantics.
 DESCRIPTION

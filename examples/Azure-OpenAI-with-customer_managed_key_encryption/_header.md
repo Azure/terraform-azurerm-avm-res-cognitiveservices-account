@@ -1,3 +1,3 @@
-# Default example
+# Azure OpenAI with a customer-managed key
 
-This deploys an Azure OpenAI service with a customer managed key.
+This example creates a purge-protected Key Vault, a rotating RSA key and a user-assigned identity with get, wrap and unwrap permissions. It supplies the key's versionless URI and the identity's client ID to the account. The identity resource ID is also attached to the account. Soft-deleted vaults remain reserved for the retention period.

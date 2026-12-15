@@ -1,7 +1,7 @@
 resource "azapi_resource" "this" {
   name      = var.name
   parent_id = var.parent_id
-  type      = "Microsoft.CognitiveServices/accounts/raiPolicies@2024-10-01"
+  type      = var.resource_types.cognitiveservices_accounts_rai_policies
   body = {
     properties = {
       basePolicyName = var.base_policy_name
@@ -20,8 +20,10 @@ resource "azapi_resource" "this" {
       }], null)
     }
   }
-  retry = var.retry
-  tags  = var.tags
+  ignore_body_changes    = length(var.ignore_body_changes.cognitiveservices_accounts_rai_policies) > 0 ? var.ignore_body_changes.cognitiveservices_accounts_rai_policies : null
+  response_export_values = []
+  retry                  = var.retry
+  tags                   = var.tags
 
   dynamic "timeouts" {
     for_each = var.timeouts == null ? [] : [var.timeouts]

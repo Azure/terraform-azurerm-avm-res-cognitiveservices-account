@@ -1,10 +1,10 @@
 terraform {
-  required_version = ">= 1.9, < 2.0"
+  required_version = ">= 1.11, < 2.0"
 
   required_providers {
-    azurerm = {
-      source  = "hashicorp/azurerm"
-      version = "~> 4.0"
+    azapi = {
+      source  = "Azure/azapi"
+      version = "~> 2.12"
     }
     random = {
       source  = "hashicorp/random"
@@ -13,17 +13,7 @@ terraform {
   }
 }
 
-provider "azurerm" {
-  features {
-    resource_group {
-      prevent_deletion_if_contains_resources = false
-    }
-    key_vault {
-      purge_soft_delete_on_destroy    = true
-      recover_soft_deleted_key_vaults = true
-    }
-  }
-}
+data "azapi_client_config" "this" {}
 
 # This ensures we have unique CAF compliant names for our resources.
 module "naming" {
@@ -32,9 +22,13 @@ module "naming" {
 }
 
 # This is required for resource modules
-resource "azurerm_resource_group" "this" {
-  location = "East US"
-  name     = "avm-res-cognitiveservices-account-${module.naming.resource_group.name_unique}"
+resource "azapi_resource" "resource_group" {
+  location               = "eastus"
+  name                   = "avm-res-cognitiveservices-account-${module.naming.resource_group.name_unique}"
+  parent_id              = data.azapi_client_config.this.subscription_resource_id
+  type                   = "Microsoft.Resources/resourceGroups@2025-04-01"
+  body                   = {}
+  response_export_values = []
 }
 
 resource "random_string" "suffix" {
@@ -44,102 +38,75 @@ resource "random_string" "suffix" {
   upper   = false
 }
 
-data "azurerm_client_config" "this" {}
-
-resource "azurerm_key_vault" "this" {
-  location            = azurerm_resource_group.this.location
-  name                = "zjhecogkv${replace(random_string.suffix.result, "-", "")}"
-  resource_group_name = azurerm_resource_group.this.name
-  sku_name            = "premium"
-  tenant_id           = data.azurerm_client_config.this.tenant_id
-
-  access_policy {
-    key_permissions = [
-      "Create",
-      "Delete",
-      "Get",
-      "Purge",
-      "Recover",
-      "Update",
-      "GetRotationPolicy",
-      "SetRotationPolicy"
-    ]
-    object_id = data.azurerm_client_config.this.object_id
-    tenant_id = data.azurerm_client_config.this.tenant_id
-  }
-  access_policy {
-    key_permissions = [
-      "Get",
-      "Create",
-      "List",
-      "Restore",
-      "Recover",
-      "UnwrapKey",
-      "WrapKey",
-      "Purge",
-      "Encrypt",
-      "Decrypt",
-      "Sign",
-      "Verify",
-    ]
-    object_id = azurerm_user_assigned_identity.this.principal_id
-    secret_permissions = [
-      "Get",
-    ]
-    tenant_id = data.azurerm_client_config.this.tenant_id
-  }
-  purge_protection_enabled   = true
-  soft_delete_retention_days = 7
+resource "azapi_resource" "identity" {
+  location               = azapi_resource.resource_group.location
+  name                   = "uai-zjhe-cog"
+  parent_id              = azapi_resource.resource_group.id
+  type                   = "Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31"
+  body                   = {}
+  response_export_values = ["properties.clientId", "properties.principalId"]
 }
 
-resource "azurerm_user_assigned_identity" "this" {
-  location            = azurerm_resource_group.this.location
-  name                = "uai-zjhe-cog"
-  resource_group_name = azurerm_resource_group.this.name
-}
-
-resource "azurerm_key_vault_key" "key" {
-  key_opts = [
-    "decrypt",
-    "encrypt",
-    "sign",
-    "unwrapKey",
-    "verify",
-    "wrapKey",
-  ]
-  key_type     = "RSA"
-  key_vault_id = azurerm_key_vault.this.id
-  name         = "generated-certificate"
-  key_size     = 2048
-
-  rotation_policy {
-    expire_after         = "P90D"
-    notify_before_expiry = "P29D"
-
-    automatic {
-      time_before_expiry = "P30D"
+resource "azapi_resource" "vault" {
+  location  = azapi_resource.resource_group.location
+  name      = "zjhecogkv${random_string.suffix.result}"
+  parent_id = azapi_resource.resource_group.id
+  type      = "Microsoft.KeyVault/vaults@2024-11-01"
+  body = {
+    properties = {
+      sku                       = { family = "A", name = "premium" }
+      tenantId                  = data.azapi_client_config.this.tenant_id
+      enablePurgeProtection     = true
+      softDeleteRetentionInDays = 7
+      enableRbacAuthorization   = false
+      accessPolicies = [{
+        objectId    = azapi_resource.identity.output.properties.principalId
+        tenantId    = data.azapi_client_config.this.tenant_id
+        permissions = { keys = ["get", "wrapKey", "unwrapKey"] }
+      }]
     }
   }
+  response_export_values = []
+}
+
+resource "azapi_resource" "key" {
+  name      = "generated-certificate"
+  parent_id = azapi_resource.vault.id
+  type      = "Microsoft.KeyVault/vaults/keys@2024-11-01"
+  body = {
+    properties = {
+      keyOps  = ["unwrapKey", "wrapKey"]
+      kty     = "RSA"
+      keySize = 2048
+      rotationPolicy = {
+        attributes = { expiryTime = "P90D" }
+        lifetimeActions = [
+          { action = { type = "rotate" }, trigger = { timeBeforeExpiry = "P30D" } },
+          { action = { type = "notify" }, trigger = { timeBeforeExpiry = "P29D" } },
+        ]
+      }
+    }
+  }
+  response_export_values = ["properties.keyUri"]
 }
 
 module "test" {
   source = "../../"
 
   kind      = "OpenAI"
-  location  = azurerm_resource_group.this.location
+  location  = azapi_resource.resource_group.location
   name      = "OpenAI-${module.naming.cognitive_account.name_unique}"
-  parent_id = azurerm_resource_group.this.id
+  parent_id = azapi_resource.resource_group.id
   sku_name  = "S0"
   customer_managed_key = {
-    key_vault_resource_id = azurerm_key_vault.this.id
-    key_name              = azurerm_key_vault_key.key.name
+    key_vault_key_uri = azapi_resource.key.output.properties.keyUri
     user_assigned_identity = {
-      resource_id = azurerm_user_assigned_identity.this.id
+      client_id = azapi_resource.identity.output.properties.clientId
     }
   }
   enable_telemetry = var.enable_telemetry
   managed_identities = {
     system_assigned            = true
-    user_assigned_resource_ids = toset([azurerm_user_assigned_identity.this.id])
+    user_assigned_resource_ids = toset([azapi_resource.identity.id])
   }
 }

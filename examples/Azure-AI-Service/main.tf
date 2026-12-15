@@ -1,14 +1,10 @@
 terraform {
-  required_version = ">= 1.9, < 2.0"
+  required_version = ">= 1.11, < 2.0"
 
   required_providers {
     azapi = {
       source  = "Azure/azapi"
-      version = "~> 2.0"
-    }
-    azurerm = {
-      source  = "hashicorp/azurerm"
-      version = "~> 4.0"
+      version = "~> 2.12"
     }
     random = {
       source  = "hashicorp/random"
@@ -17,17 +13,7 @@ terraform {
   }
 }
 
-provider "azurerm" {
-  features {
-    resource_group {
-      prevent_deletion_if_contains_resources = false
-    }
-    key_vault {
-      purge_soft_delete_on_destroy    = true
-      recover_soft_deleted_key_vaults = true
-    }
-  }
-}
+data "azapi_client_config" "this" {}
 
 # This ensures we have unique CAF compliant names for our resources.
 module "naming" {
@@ -36,9 +22,13 @@ module "naming" {
 }
 
 # This is required for resource modules
-resource "azurerm_resource_group" "this" {
-  location = "westus"
-  name     = "avm-res-aiservice-${module.naming.resource_group.name_unique}"
+resource "azapi_resource" "resource_group" {
+  location               = "westus"
+  name                   = "avm-res-aiservice-${module.naming.resource_group.name_unique}"
+  parent_id              = data.azapi_client_config.this.subscription_resource_id
+  type                   = "Microsoft.Resources/resourceGroups@2025-04-01"
+  body                   = {}
+  response_export_values = []
 }
 
 resource "random_string" "suffix" {
@@ -48,58 +38,74 @@ resource "random_string" "suffix" {
   upper   = false
 }
 
-data "azurerm_client_config" "this" {}
-
-resource "azurerm_user_assigned_identity" "this" {
-  location            = azurerm_resource_group.this.location
-  name                = "uai-aiservice"
-  resource_group_name = azurerm_resource_group.this.name
+resource "azapi_resource" "identity" {
+  location               = azapi_resource.resource_group.location
+  name                   = "uai-aiservice"
+  parent_id              = azapi_resource.resource_group.id
+  type                   = "Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31"
+  body                   = {}
+  response_export_values = ["properties.clientId", "properties.principalId"]
 }
 
-resource "azurerm_application_insights" "this" {
-  application_type    = "web"
-  location            = azurerm_resource_group.this.location
-  name                = "appInsights-${module.naming.application_insights.name_unique}"
-  resource_group_name = azurerm_resource_group.this.name
+resource "azapi_resource" "application_insights" {
+  location  = azapi_resource.resource_group.location
+  name      = "appInsights-${module.naming.application_insights.name_unique}"
+  parent_id = azapi_resource.resource_group.id
+  type      = "Microsoft.Insights/components@2020-02-02"
+  body = {
+    kind       = "web"
+    properties = { Application_Type = "web" }
+  }
+  response_export_values = []
 }
 
-resource "azurerm_key_vault" "this2" {
-  location                 = azurerm_resource_group.this.location
-  name                     = "kv2${replace(random_string.suffix.result, "-", "")}"
-  resource_group_name      = azurerm_resource_group.this.name
-  sku_name                 = "standard"
-  tenant_id                = data.azurerm_client_config.this.tenant_id
-  purge_protection_enabled = true
+resource "azapi_resource" "vault" {
+  location  = azapi_resource.resource_group.location
+  name      = "kv2${random_string.suffix.result}"
+  parent_id = azapi_resource.resource_group.id
+  type      = "Microsoft.KeyVault/vaults@2024-11-01"
+  body = {
+    properties = {
+      tenantId                = data.azapi_client_config.this.tenant_id
+      sku                     = { family = "A", name = "standard" }
+      enablePurgeProtection   = true
+      enableRbacAuthorization = false
+      accessPolicies          = []
+    }
+  }
+  response_export_values = []
 }
 
-resource "azurerm_key_vault_access_policy" "this" {
-  key_vault_id = azurerm_key_vault.this2.id
-  object_id    = data.azurerm_client_config.this.object_id
-  tenant_id    = data.azurerm_client_config.this.tenant_id
-  key_permissions = [
-    "Create",
-    "Get",
-    "Delete",
-    "Purge",
-    "GetRotationPolicy",
-  ]
+resource "azapi_resource" "storage" {
+  location  = azapi_resource.resource_group.location
+  name      = "sa${random_string.suffix.result}"
+  parent_id = azapi_resource.resource_group.id
+  type      = "Microsoft.Storage/storageAccounts@2024-01-01"
+  body = {
+    kind = "StorageV2"
+    sku  = { name = "Standard_GRS" }
+    properties = {
+      allowBlobPublicAccess    = false
+      minimumTlsVersion        = "TLS1_2"
+      supportsHttpsTrafficOnly = true
+    }
+  }
+  response_export_values = []
 }
 
-resource "azurerm_storage_account" "this" {
-  account_replication_type = "GRS"
-  account_tier             = "Standard"
-  location                 = azurerm_resource_group.this.location
-  name                     = "sa${replace(random_string.suffix.result, "-", "")}"
-  resource_group_name      = azurerm_resource_group.this.name
-}
-
-resource "azurerm_machine_learning_workspace" "this" {
-  application_insights_id = azurerm_application_insights.this.id
-  key_vault_id            = azurerm_key_vault.this2.id
-  location                = azurerm_resource_group.this.location
-  name                    = "AMLW-${module.naming.machine_learning_workspace.name_unique}"
-  resource_group_name     = azurerm_resource_group.this.name
-  storage_account_id      = azurerm_storage_account.this.id
+resource "azapi_resource" "workspace" {
+  location  = azapi_resource.resource_group.location
+  name      = "AMLW-${module.naming.machine_learning_workspace.name_unique}"
+  parent_id = azapi_resource.resource_group.id
+  type      = "Microsoft.MachineLearningServices/workspaces@2025-06-01"
+  body = {
+    properties = {
+      applicationInsights = azapi_resource.application_insights.id
+      keyVault            = azapi_resource.vault.id
+      storageAccount      = azapi_resource.storage.id
+    }
+  }
+  response_export_values = []
 
   identity {
     type = "SystemAssigned"
@@ -107,30 +113,31 @@ resource "azurerm_machine_learning_workspace" "this" {
 }
 
 resource "azapi_update_resource" "allow_ai_managed_vnet_preview" {
-  resource_id = "/subscriptions/${data.azurerm_client_config.this.subscription_id}/providers/Microsoft.Features/featureProviders/Microsoft.CognitiveServices/subscriptionFeatureRegistrations/AI.ManagedVnetPreview"
+  resource_id = "/subscriptions/${data.azapi_client_config.this.subscription_id}/providers/Microsoft.Features/featureProviders/Microsoft.CognitiveServices/subscriptionFeatureRegistrations/AI.ManagedVnetPreview"
   type        = "Microsoft.Features/featureProviders/subscriptionFeatureRegistrations@2021-07-01"
   body = {
     properties = {}
   }
+  response_export_values = []
 }
 
 module "test" {
   source = "../../"
 
   kind      = "AIServices"
-  location  = azurerm_resource_group.this.location
+  location  = azapi_resource.resource_group.location
   name      = "AIService-${module.naming.cognitive_account.name_unique}"
-  parent_id = azurerm_resource_group.this.id
+  parent_id = azapi_resource.resource_group.id
   sku_name  = "S0"
   aml_workspace = {
-    resource_id        = azurerm_machine_learning_workspace.this.id
-    identity_client_id = azurerm_machine_learning_workspace.this.identity[0].principal_id
+    resource_id        = azapi_resource.workspace.id
+    identity_client_id = azapi_resource.identity.output.properties.clientId
   }
   enable_telemetry   = var.enable_telemetry
   local_auth_enabled = true
   managed_identities = {
     system_assigned            = false
-    user_assigned_resource_ids = toset([azurerm_user_assigned_identity.this.id])
+    user_assigned_resource_ids = toset([azapi_resource.identity.id])
   }
 
   depends_on = [

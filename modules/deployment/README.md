@@ -18,7 +18,7 @@ When calling this submodule directly, supply `location` for the subscription-sco
 
 The following requirements are needed by this module:
 
-- <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) (>= 1.9, < 2.0)
+- <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) (>= 1.11, < 2.0)
 
 - <a name="requirement_azapi"></a> [azapi](#requirement\_azapi) (~> 2.12)
 
@@ -106,6 +106,20 @@ Type: `bool`
 
 Default: `true`
 
+### <a name="input_ignore_body_changes"></a> [ignore\_body\_changes](#input\_ignore\_body\_changes)
+
+Description: Body-relative dot paths in `cognitiveservices_accounts_deployments` to ignore. Ignored configuration is not sent to Azure. Changes take effect only after apply.
+
+Type:
+
+```hcl
+object({
+    cognitiveservices_accounts_deployments = optional(list(string), [])
+  })
+```
+
+Default: `{}`
+
 ### <a name="input_location"></a> [location](#input\_location)
 
 Description: The Azure region for this module's resources or telemetry deployment.
@@ -130,6 +144,20 @@ Type: `string`
 
 Default: `null`
 
+### <a name="input_resource_types"></a> [resource\_types](#input\_resource\_types)
+
+Description: Override `cognitiveservices_accounts_deployments` to select the ARM type and API version for deployments.
+
+Type:
+
+```hcl
+object({
+    cognitiveservices_accounts_deployments = optional(string, "Microsoft.CognitiveServices/accounts/deployments@2025-06-01")
+  })
+```
+
+Default: `{}`
+
 ### <a name="input_retry"></a> [retry](#input\_retry)
 
 Description: Retry configuration applied to the `azapi_resource` managed by this submodule. Defaults to `null` (no custom retry).
@@ -137,8 +165,6 @@ Description: Retry configuration applied to the `azapi_resource` managed by this
 - `error_message_regex`  - (Optional) A list of regex patterns matching error messages that trigger a retry.
 - `interval_seconds`     - (Optional) Initial interval between retries in seconds.
 - `max_interval_seconds` - (Optional) Maximum interval between retries in seconds.
-- `multiplier`           - (Optional) The multiplier applied to the retry interval after each attempt.
-- `randomization_factor` - (Optional) The randomization factor applied to the retry interval.
 
 See <https://registry.terraform.io/providers/Azure/azapi/latest/docs/resources/resource#retry> for full semantics.
 
@@ -149,8 +175,6 @@ object({
     error_message_regex  = optional(list(string))
     interval_seconds     = optional(number)
     max_interval_seconds = optional(number)
-    multiplier           = optional(number)
-    randomization_factor = optional(number)
   })
 ```
 
