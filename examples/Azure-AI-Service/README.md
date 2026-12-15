@@ -83,6 +83,11 @@ resource "azapi_resource" "vault" {
     }
   }
   response_export_values = []
+
+  lifecycle {
+    # The vault requires this list at creation. Azure ML then manages the workspace policy.
+    ignore_changes = [body.properties.accessPolicies]
+  }
 }
 
 resource "azapi_resource" "storage" {
@@ -114,6 +119,8 @@ resource "azapi_resource" "workspace" {
       storageAccount      = azapi_resource.storage.id
     }
   }
+  # Azure ML normalizes provider namespace casing on linked resource IDs.
+  ignore_casing          = true
   response_export_values = []
 
   identity {

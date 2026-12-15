@@ -69,10 +69,11 @@ resource "azapi_resource" "vault" {
   response_export_values = []
 }
 
-resource "azapi_resource" "key" {
-  name      = "generated-certificate"
-  parent_id = azapi_resource.vault.id
-  type      = "Microsoft.KeyVault/vaults/keys@2024-11-01"
+# ARM supports CreateIfNotExist but not DELETE for keys. The example vault owns cleanup.
+resource "azapi_resource_action" "key" {
+  method      = "PUT"
+  resource_id = "${azapi_resource.vault.id}/keys/generated-certificate"
+  type        = "Microsoft.KeyVault/vaults/keys@2024-11-01"
   body = {
     properties = {
       keyOps  = ["unwrapKey", "wrapKey"]
@@ -99,7 +100,7 @@ module "test" {
   parent_id = azapi_resource.resource_group.id
   sku_name  = "S0"
   customer_managed_key = {
-    key_vault_key_uri = azapi_resource.key.output.properties.keyUri
+    key_vault_key_uri = azapi_resource_action.key.output.properties.keyUri
     user_assigned_identity = {
       client_id = azapi_resource.identity.output.properties.clientId
     }

@@ -4,6 +4,8 @@
 
 This example creates a purge-protected Key Vault, a rotating RSA key and a user-assigned identity with get, wrap and unwrap permissions. It supplies the key's versionless URI and the identity's client ID to the account. The identity resource ID is also attached to the account. Soft-deleted vaults remain reserved for the retention period.
 
+The example uses the ARM CreateIfNotExist action because ARM does not support deleting individual vault keys. Destroying the dedicated vault removes its keys with it. Do not use this cleanup pattern for a shared vault.
+
 ```hcl
 terraform {
   required_version = ">= 1.11, < 2.0"
@@ -76,10 +78,11 @@ resource "azapi_resource" "vault" {
   response_export_values = []
 }
 
-resource "azapi_resource" "key" {
-  name      = "generated-certificate"
-  parent_id = azapi_resource.vault.id
-  type      = "Microsoft.KeyVault/vaults/keys@2024-11-01"
+# ARM supports CreateIfNotExist but not DELETE for keys. The example vault owns cleanup.
+resource "azapi_resource_action" "key" {
+  method      = "PUT"
+  resource_id = "${azapi_resource.vault.id}/keys/generated-certificate"
+  type        = "Microsoft.KeyVault/vaults/keys@2024-11-01"
   body = {
     properties = {
       keyOps  = ["unwrapKey", "wrapKey"]
@@ -106,7 +109,7 @@ module "test" {
   parent_id = azapi_resource.resource_group.id
   sku_name  = "S0"
   customer_managed_key = {
-    key_vault_key_uri = azapi_resource.key.output.properties.keyUri
+    key_vault_key_uri = azapi_resource_action.key.output.properties.keyUri
     user_assigned_identity = {
       client_id = azapi_resource.identity.output.properties.clientId
     }
@@ -135,9 +138,9 @@ The following requirements are needed by this module:
 The following resources are used by this module:
 
 - [azapi_resource.identity](https://registry.terraform.io/providers/Azure/azapi/latest/docs/resources/resource) (resource)
-- [azapi_resource.key](https://registry.terraform.io/providers/Azure/azapi/latest/docs/resources/resource) (resource)
 - [azapi_resource.resource_group](https://registry.terraform.io/providers/Azure/azapi/latest/docs/resources/resource) (resource)
 - [azapi_resource.vault](https://registry.terraform.io/providers/Azure/azapi/latest/docs/resources/resource) (resource)
+- [azapi_resource_action.key](https://registry.terraform.io/providers/Azure/azapi/latest/docs/resources/resource_action) (resource)
 - [random_string.suffix](https://registry.terraform.io/providers/hashicorp/random/latest/docs/resources/string) (resource)
 - [azapi_client_config.this](https://registry.terraform.io/providers/Azure/azapi/latest/docs/data-sources/client_config) (data source)
 

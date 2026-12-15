@@ -143,8 +143,8 @@ run "versionless_vault_key" {
   assert {
     condition = (
       azapi_resource.this[0].body.properties.encryption.keyVaultProperties.keyVaultUri == "https://vault.vault.usgovcloudapi.net" &&
-      azapi_resource.this[0].body.properties.encryption.keyVaultProperties.keyVersion == null &&
-      azapi_resource.this[0].body.properties.encryption.keyVaultProperties.identityClientId == null &&
+      !contains(keys(azapi_resource.this[0].body.properties.encryption.keyVaultProperties), "keyVersion") &&
+      !contains(keys(azapi_resource.this[0].body.properties.encryption.keyVaultProperties), "identityClientId") &&
       output.resource.customer_managed_key[0].key_vault_key_id == var.customer_managed_key.key_vault_key_uri &&
       length(data.azapi_resource_action.account_keys) == 0
     )

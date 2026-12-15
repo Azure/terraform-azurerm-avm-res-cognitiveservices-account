@@ -2,12 +2,13 @@ locals {
   key = module.avm_interfaces.customer_managed_key_azapi_v2
   encryption = var.customer_managed_key == null ? null : {
     keySource = "Microsoft.KeyVault"
-    keyVaultProperties = {
+    # A URI known only at apply may resolve to a versionless key. Omit absent ARM fields.
+    keyVaultProperties = { for name, value in {
       keyVaultUri      = local.key.key_vault_uri
       keyName          = local.key.key_name
       keyVersion       = local.key.key_version
       identityClientId = local.key.identity_client_id
-    }
+    } : name => value if value != null }
   }
 }
 
