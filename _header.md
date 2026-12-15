@@ -171,9 +171,25 @@ The private-endpoint example now uses published AVM Virtual Network `0.23.0` ins
 
 ## Migration guide for deployments and RAI policies
 
-Version 0.11.1 extracted root-level deployment and RAI policy resources into keyed submodules. Terraform cannot generically move resource instance keys into module instance keys. The former module-level `moved` blocks did not preserve these addresses and have been removed. Removing them alone does **not** prevent recreation: callers with old addresses must declare one move per instance.
+Version 0.11.1 moved deployments and RAI policies from root-level resources into keyed submodules. Terraform cannot move resource instance keys into module instance keys generically, so callers with older state must declare one move per instance.
 
-Before upgrading, back up your state using your backend's supported backup mechanism and inspect it with `terraform state list`. If it contains root-level AzAPI deployment or policy resources, add per-key moves to your calling configuration:
+The module protects state it cannot migrate. When your state still contains a root-level deployment or policy address, the module forgets it instead of destroying it. Terraform then plans to create the same object at the new address. AzAPI checks for an existing object before creating one, so that apply fails with `Resource already exists` and leaves the Azure object running. Use one of the options below to adopt it at the new address.
+
+Check `terraform state list` for these addresses:
+
+| Address in state | Written by |
+|---|---|
+| `module.<name>.azapi_resource.cognitive_deployment["<key>"]` | v0.11.0 and earlier |
+| `module.<name>.azapi_resource.rai_policy["<key>"]` | v0.11.0 and earlier |
+| `module.<name>.azurerm_cognitive_deployment.this["<key>"]` | Earlier AzureRM-based versions |
+| `module.<name>.module.deployment.azapi_resource.this["<key>"]` | v0.11.1 or v0.12.0, after a refresh-only or targeted apply |
+| `module.<name>.module.rai_policy.azapi_resource.this["<key>"]` | v0.11.1 or v0.12.0, after a refresh-only or targeted apply |
+
+The current addresses are `module.<name>.module.deployment["<key>"].azapi_resource.this` and `module.<name>.module.rai_policy["<key>"].azapi_resource.this`. If your state only contains these, no action is needed.
+
+### Option 1: Move state before upgrading (recommended)
+
+Back up your state using your backend's supported mechanism. Then add one `moved` block per instance to your calling configuration:
 
 ```hcl
 moved {
@@ -187,11 +203,53 @@ moved {
 }
 ```
 
-Replace the module path and keys with the exact addresses from your state, including any instance keys on the calling module. Keep these moves in your configuration until every workspace has migrated. If state is already at the keyed submodule addresses, no move is needed.
+This PowerShell snippet prints the required blocks for every address in the table above, including instance keys on the calling module:
 
-If you previously followed a plan that moved state to an intermediate address such as `module.cognitive_service.module.deployment.azapi_resource.this["gpt-4o"]`, use that exact address as the source instead. State still using `azurerm_cognitive_deployment.this` requires a provider migration as well; do not use `terraform state mv` between different resource types.
+```pwsh
+terraform state list | ForEach-Object {
+  if ($_ -match '^(?<m>.+)\.(?:azapi_resource\.cognitive_deployment|azurerm_cognitive_deployment\.this|module\.deployment\.azapi_resource\.this)\[(?<k>"[^"]+")\]$') {
+    "moved {`n  from = $_`n  to   = $($Matches.m).module.deployment[$($Matches.k)].azapi_resource.this`n}"
+  } elseif ($_ -match '^(?<m>.+)\.(?:azapi_resource\.rai_policy|module\.rai_policy\.azapi_resource\.this)\[(?<k>"[^"]+")\]$') {
+    "moved {`n  from = $_`n  to   = $($Matches.m).module.rai_policy[$($Matches.k)].azapi_resource.this`n}"
+  }
+}
+```
 
-Review the upgrade plan before applying. There must be no deployment or policy creations, deletions or replacements caused by the address change. Stop if Terraform proposes recreation. A real-state upgrade and subsequent no-change plan are required before rolling this migration out to production.
+Moves from `azurerm_cognitive_deployment.this` rely on the AzAPI provider's cross-type state move. Do not use `terraform state mv` between different resource types. Keep the moves in your configuration until every workspace has migrated.
+
+### Option 2: Import after the module forgot the old addresses
+
+If you already applied an upgrade and it failed with `Resource already exists`, Terraform no longer tracks those objects. Import them at the new addresses with one block per resource type:
+
+```hcl
+locals {
+  account_id = "/subscriptions/<subscription-id>/resourceGroups/<resource-group>/providers/Microsoft.CognitiveServices/accounts/<account-name>"
+}
+
+import {
+  for_each = local.cognitive_deployments # The same map passed to cognitive_deployments
+  to       = module.cognitive_service.module.deployment[each.key].azapi_resource.this
+  id       = "${local.account_id}/deployments/${each.value.name}?api-version=2025-06-01"
+}
+
+import {
+  for_each = local.rai_policies # The same map passed to rai_policies
+  to       = module.cognitive_service.module.rai_policy[each.key].azapi_resource.this
+  id       = "${local.account_id}/raiPolicies/${each.value.name}?api-version=2024-10-01"
+}
+```
+
+Import requires Terraform 1.7 or later. Every key must already exist in Azure, so add new deployments in a separate apply. Remove the import blocks after the import succeeds.
+
+This option does not apply to the intermediate `module.deployment.azapi_resource.this["<key>"]` and `module.rai_policy.azapi_resource.this["<key>"]` addresses. Terraform still plans to destroy those, so use Option 1 for them.
+
+### Review the upgrade plan
+
+- Stop if the plan destroys or replaces any deployment or policy.
+- Stop if the plan forgets a deployment or policy and creates it again. Add the moves from Option 1 first.
+- After the migration, run a second plan. It must show no deployment or policy changes.
+
+Removing a key from `cognitive_deployments` or `rai_policies` in the same apply as an upgrade from old state leaves that object in Azure, no longer managed. Delete it separately if you no longer need it. Test the upgrade on a non-production workspace before rolling it out to production.
 
 ## Migrating from terraform-azurerm-openai
 
@@ -209,7 +267,7 @@ Inventory the existing state and Azure resource IDs before changing configuratio
 
 Supply the existing resource group's full ARM ID as `parent_id` and set `kind = "OpenAI"`. Explicitly configure the current `name` and `custom_subdomain_name`; the old module's randomly generated defaults are not regenerated with the same values.
 
-The old account address is `module.openai.azurerm_cognitive_account.this`; the new account address is `module.cognitive_service.azapi_resource.this[0]`. Old deployment addresses are `module.openai.azurerm_cognitive_deployment.this["<key>"]`; new ones are `module.cognitive_service.module.deployment["<key>"].azapi_resource.this`. The deployment/RAI policy moves above address an AzAPI-to-AzAPI upgrade only and do not establish this cross-provider migration.
+The old account address is `module.openai.azurerm_cognitive_account.this`; the new account address is `module.cognitive_service.azapi_resource.this[0]`. Old deployment addresses are `module.openai.azurerm_cognitive_deployment.this["<key>"]`; new ones are `module.cognitive_service.module.deployment["<key>"].azapi_resource.this`. The deployment and RAI policy moves above cover addresses written by earlier versions of this module only. They do not establish a migration from `module.openai`.
 
 Use a provider-supported declarative move only after verifying support for the exact resource types and provider versions. Otherwise, plan a controlled state handoff: remove the old address from management without destroying Azure resources, then import the same resource ID at the new address. Never apply a plan that destroys the old resource to create the new one. Do not keep both addresses managing the same Azure object.
 

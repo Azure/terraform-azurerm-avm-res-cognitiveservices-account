@@ -222,8 +222,24 @@ resource "azurerm_cognitive_account_customer_managed_key" "this" {
   }
 }
 
-# Resource instance keys cannot move into module instance keys generically.
-# Upgrades from root-level deployments require the per-key moves documented in _header.md.
+# Resource instance keys cannot move into module instance keys generically, so
+# un-migrated root-level deployments are forgotten rather than destroyed. Callers
+# migrate them with the per-key moves or imports documented in _header.md.
+removed {
+  from = azapi_resource.cognitive_deployment
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = azurerm_cognitive_deployment.this
+
+  lifecycle {
+    destroy = false
+  }
+}
 
 module "deployment" {
   source   = "./modules/deployment"
