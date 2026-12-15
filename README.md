@@ -38,6 +38,15 @@ increment the matching `credentials_version` on rotation. Non-APIM entries omit
 `audience` and `models`. See the child's authentication table for exact ARM
 credential fields and service-specific limitations.
 
+Each entry also accepts nullable `schema_validation_enabled`: null retains the
+child's category/authentication-derived schema default, while explicit true or
+false overrides AzAPI request-body validation. Module input validation still
+applies. Connection names retain their existing replacement behavior.
+For opt-in retention of an existing name, consume
+[`modules/project-connection-name-preserving`](modules/project-connection-name-preserving)
+directly. That sibling uses static `ignore_changes = [name]` on its single
+primary resource; it is not selected through the account collection.
+
 `resource_types.cognitiveservices_accounts` retains the account API default
 `2025-06-01`; the matching `ignore_body_changes` list defaults to empty and adds
 no ignores. Both account variants share these controls; the existing HSM
@@ -813,21 +822,23 @@ Connections keyed by caller-selected keys, created in existing projects in this 
 - `metadata` - Nonsecret string metadata for the selected service. APIM reserves models and deploymentInPath.
 - `is_shared_to_all` - Optional sharing override. Omitted by default except APIM, which explicitly defaults to false.
 - `credentials_version` - Nonsecret write-only credential revision; increment on rotation. Defaults to 1.
+- `schema_validation_enabled` - Optional AzAPI request-body schema-validation override. Null retains the child's category/authentication-derived default; explicit true or false takes precedence. Module input validation and service-support requirements still apply.
 - `models` - Required only for APIM. Static catalog keyed by gateway deployment alias; each value contains `model_name`, optional `model_version` (default empty string), and optional `model_format` (default OpenAI). Agents explicitly select `connectionName/alias`. Catalog configuration does not publish or verify routes.
 
 Type:
 
 ```hcl
 map(object({
-    project_name        = string
-    name                = string
-    audience            = optional(string)
-    target              = string
-    category            = optional(string, "ApiManagement")
-    auth_type           = optional(string, "ProjectManagedIdentity")
-    metadata            = optional(map(string), {})
-    is_shared_to_all    = optional(bool)
-    credentials_version = optional(string, "1")
+    project_name              = string
+    name                      = string
+    audience                  = optional(string)
+    target                    = string
+    category                  = optional(string, "ApiManagement")
+    auth_type                 = optional(string, "ProjectManagedIdentity")
+    metadata                  = optional(map(string), {})
+    is_shared_to_all          = optional(bool)
+    credentials_version       = optional(string, "1")
+    schema_validation_enabled = optional(bool)
     models = optional(map(object({
       model_name    = string
       model_version = optional(string, "")

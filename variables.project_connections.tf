@@ -41,15 +41,16 @@ variable "project_connection_credentials" {
 
 variable "project_connections" {
   type = map(object({
-    project_name        = string
-    name                = string
-    audience            = optional(string)
-    target              = string
-    category            = optional(string, "ApiManagement")
-    auth_type           = optional(string, "ProjectManagedIdentity")
-    metadata            = optional(map(string), {})
-    is_shared_to_all    = optional(bool)
-    credentials_version = optional(string, "1")
+    project_name              = string
+    name                      = string
+    audience                  = optional(string)
+    target                    = string
+    category                  = optional(string, "ApiManagement")
+    auth_type                 = optional(string, "ProjectManagedIdentity")
+    metadata                  = optional(map(string), {})
+    is_shared_to_all          = optional(bool)
+    credentials_version       = optional(string, "1")
+    schema_validation_enabled = optional(bool)
     models = optional(map(object({
       model_name    = string
       model_version = optional(string, "")
@@ -71,6 +72,7 @@ Connections keyed by caller-selected keys, created in existing projects in this 
 - `metadata` - Nonsecret string metadata for the selected service. APIM reserves models and deploymentInPath.
 - `is_shared_to_all` - Optional sharing override. Omitted by default except APIM, which explicitly defaults to false.
 - `credentials_version` - Nonsecret write-only credential revision; increment on rotation. Defaults to 1.
+- `schema_validation_enabled` - Optional AzAPI request-body schema-validation override. Null retains the child's category/authentication-derived default; explicit true or false takes precedence. Module input validation and service-support requirements still apply.
 - `models` - Required only for APIM. Static catalog keyed by gateway deployment alias; each value contains `model_name`, optional `model_version` (default empty string), and optional `model_format` (default OpenAI). Agents explicitly select `connectionName/alias`. Catalog configuration does not publish or verify routes.
 DESCRIPTION
   nullable    = false

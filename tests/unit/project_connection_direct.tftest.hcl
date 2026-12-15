@@ -15,6 +15,72 @@ variables {
   models           = { chat = { model_name = "gpt-4.1" } }
 }
 
+run "schema_override_true_for_search" {
+  command = apply
+  module {
+    source = "./modules/project-connection"
+  }
+  variables {
+    category                  = "CognitiveSearch"
+    auth_type                 = "AAD"
+    audience                  = null
+    models                    = {}
+    schema_validation_enabled = true
+  }
+  assert {
+    condition     = azapi_resource.this.schema_validation_enabled
+    error_message = "Explicit true must enable request-body schema validation for a supported combination."
+  }
+}
+
+run "schema_override_false_for_search" {
+  command = apply
+  module {
+    source = "./modules/project-connection"
+  }
+  variables {
+    category                  = "CognitiveSearch"
+    auth_type                 = "AAD"
+    audience                  = null
+    models                    = {}
+    schema_validation_enabled = false
+  }
+  assert {
+    condition     = !azapi_resource.this.schema_validation_enabled && azapi_resource.this.body.properties.category == "CognitiveSearch"
+    error_message = "Explicit false must override the enabled Search/AAD schema default without changing the body."
+  }
+}
+
+run "schema_null_restores_derived_default" {
+  command = apply
+  module {
+    source = "./modules/project-connection"
+  }
+  variables {
+    category                  = "CognitiveSearch"
+    auth_type                 = "AAD"
+    audience                  = null
+    models                    = {}
+    schema_validation_enabled = null
+  }
+  assert {
+    condition     = azapi_resource.this.schema_validation_enabled
+    error_message = "Explicit null must restore the existing Search/AAD schema default."
+  }
+}
+
+run "schema_override_does_not_bypass_input_validation" {
+  command = plan
+  module {
+    source = "./modules/project-connection"
+  }
+  variables {
+    name                      = "invalid/name"
+    schema_validation_enabled = false
+  }
+  expect_failures = [var.name]
+}
+
 run "control_overrides" {
   command = plan
   module {

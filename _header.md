@@ -36,6 +36,15 @@ increment the matching `credentials_version` on rotation. Non-APIM entries omit
 `audience` and `models`. See the child's authentication table for exact ARM
 credential fields and service-specific limitations.
 
+Each entry also accepts nullable `schema_validation_enabled`: null retains the
+child's category/authentication-derived schema default, while explicit true or
+false overrides AzAPI request-body validation. Module input validation still
+applies. Connection names retain their existing replacement behavior.
+For opt-in retention of an existing name, consume
+[`modules/project-connection-name-preserving`](modules/project-connection-name-preserving)
+directly. That sibling uses static `ignore_changes = [name]` on its single
+primary resource; it is not selected through the account collection.
+
 `resource_types.cognitiveservices_accounts` retains the account API default
 `2025-06-01`; the matching `ignore_body_changes` list defaults to empty and adds
 no ignores. Both account variants share these controls; the existing HSM

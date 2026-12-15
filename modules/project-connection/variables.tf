@@ -210,3 +210,9 @@ DESCRIPTION
     error_message = "ApiManagement requires at least one model with a valid deployment alias and nonblank model_name/model_format; other categories must omit models."
   }
 }
+
+variable "schema_validation_enabled" {
+  type        = bool
+  default     = null
+  description = "Override AzAPI request-body schema validation. Null retains the category/authentication-derived default: enabled only for categories in the authoring-time ARM schema when auth_type is not ProjectManagedIdentity. Explicit true or false takes precedence, including for preview or unknown categories. This does not bypass module input validation or establish Azure service support."
+}

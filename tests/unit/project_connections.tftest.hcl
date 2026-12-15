@@ -148,13 +148,14 @@ run "compose_non_apim_connection" {
   variables {
     project_connections = {
       search = {
-        project_name        = "research"
-        name                = "knowledge-search"
-        category            = "CognitiveSearch"
-        auth_type           = "ApiKey"
-        target              = "https://search.example.com"
-        metadata            = { ApiType = "Azure" }
-        credentials_version = "2"
+        project_name              = "research"
+        name                      = "knowledge-search"
+        category                  = "CognitiveSearch"
+        auth_type                 = "ApiKey"
+        target                    = "https://search.example.com"
+        metadata                  = { ApiType = "Azure" }
+        credentials_version       = "2"
+        schema_validation_enabled = false
       }
     }
     project_connection_credentials = {
