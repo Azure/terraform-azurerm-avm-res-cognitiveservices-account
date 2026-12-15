@@ -6,19 +6,31 @@ variable "ignore_body_changes" {
     authorization_role_assignments                    = optional(list(string), [])
     authorization_locks                               = optional(list(string), [])
 
+    insights_diagnostic_settings = optional(list(string), [])
+    cognitiveservices_accounts_deployments = optional(object({
+      cognitiveservices_accounts_deployments = optional(list(string), [])
+    }), {})
+    cognitiveservices_accounts_rai_policies = optional(object({
+      cognitiveservices_accounts_rai_policies = optional(list(string), [])
+    }), {})
     cognitiveservices_accounts_projects_connections = optional(object({
       cognitiveservices_accounts_projects_connections = optional(list(string), [])
     }), {})
   })
   default     = {}
   description = <<DESCRIPTION
-Body-relative dot paths ignored on owned resources and project connections. Ignored configuration is not sent to Azure; changes take effect only after apply. Defaults preserve existing behavior and all static lifecycle ignores. Deployment and RAI-policy ignores retain their existing configuration.
+Body-relative dot paths ignored on owned resources and child modules. Ignored configuration is not sent to Azure; changes take effect only after apply. Defaults preserve existing behavior and all static lifecycle ignores.
 
-- `cognitiveservices_accounts` - Primary account body paths. Defaults to `[]` (no additional ignores). The HSM updater does not support this provider argument and retains its existing static lifecycle ignore.
+- `cognitiveservices_accounts` - Primary account body paths. Defaults to `[]` (no additional ignores).
 - `network_private_endpoints` - Private endpoint body paths, for both DNS management variants.
 - `network_private_endpoints_private_dns_zone_groups` - Private endpoint DNS zone group body paths.
-- `authorization_role_assignments` - Existing private endpoint role assignment body paths.
-- `authorization_locks` - Existing private endpoint lock body paths.
+- `authorization_role_assignments` - Account and private endpoint role assignment body paths.
+- `authorization_locks` - Account and private endpoint lock body paths.
+- `insights_diagnostic_settings` - Body paths to ignore for diagnostic settings.
+- `cognitiveservices_accounts_deployments` - Deployment child controls.
+- `cognitiveservices_accounts_deployments.cognitiveservices_accounts_deployments` - Body paths to ignore for deployments.
+- `cognitiveservices_accounts_rai_policies` - RAI policy child controls.
+- `cognitiveservices_accounts_rai_policies.cognitiveservices_accounts_rai_policies` - Body paths to ignore for RAI policies.
 - `cognitiveservices_accounts_projects_connections` - Paths passed unchanged to each connection child.
 - `cognitiveservices_accounts_projects_connections.cognitiveservices_accounts_projects_connections` - Connection body paths; ignore whole lists, not individual indices.
 DESCRIPTION
@@ -95,19 +107,33 @@ variable "resource_types" {
     authorization_role_assignments                    = optional(string, "Microsoft.Authorization/roleAssignments@2022-04-01")
     authorization_locks                               = optional(string, "Microsoft.Authorization/locks@2020-05-01")
 
+    insights_diagnostic_settings            = optional(string, "Microsoft.Insights/diagnosticSettings@2021-05-01-preview")
+    insights_diagnostic_settings_categories = optional(string, "Microsoft.Insights/diagnosticSettingsCategories@2021-05-01-preview")
+    cognitiveservices_accounts_deployments = optional(object({
+      cognitiveservices_accounts_deployments = optional(string)
+    }), {})
+    cognitiveservices_accounts_rai_policies = optional(object({
+      cognitiveservices_accounts_rai_policies = optional(string)
+    }), {})
     cognitiveservices_accounts_projects_connections = optional(object({
       cognitiveservices_accounts_projects_connections = optional(string)
     }), {})
   })
   default     = {}
   description = <<DESCRIPTION
-AzAPI overrides for owned resources and project-connection submodules. Existing API-version defaults are unchanged. Deployment and RAI-policy APIs retain their existing configuration.
+AzAPI overrides for owned resources and child modules. Existing API-version defaults are unchanged.
 
-- `cognitiveservices_accounts` - Account resource and HSM encryption updater type/API version.
+- `cognitiveservices_accounts` - Account resource type/API version.
 - `network_private_endpoints` - Private endpoints and their existing-resource lookup.
 - `network_private_endpoints_private_dns_zone_groups` - Private endpoint DNS zone groups.
-- `authorization_role_assignments` - Existing private endpoint role assignments.
-- `authorization_locks` - Existing private endpoint locks.
+- `authorization_role_assignments` - Account and private endpoint role assignments.
+- `authorization_locks` - Account and private endpoint locks.
+- `insights_diagnostic_settings` - Resource type/API version overrides for diagnostic settings.
+- `insights_diagnostic_settings_categories` - Resource type/API version for listing the account's diagnostic categories.
+- `cognitiveservices_accounts_deployments` - Deployment child controls.
+- `cognitiveservices_accounts_deployments.cognitiveservices_accounts_deployments` - Resource type/API version overrides for deployments.
+- `cognitiveservices_accounts_rai_policies` - RAI policy child controls.
+- `cognitiveservices_accounts_rai_policies.cognitiveservices_accounts_rai_policies` - Resource type/API version overrides for RAI policies.
 - `cognitiveservices_accounts_projects_connections` - Overrides passed unchanged to each connection child.
 - `cognitiveservices_accounts_projects_connections.cognitiveservices_accounts_projects_connections` - Connection resource type/API version override; the child owns the default.
 DESCRIPTION

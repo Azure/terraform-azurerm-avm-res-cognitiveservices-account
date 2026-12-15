@@ -6,23 +6,17 @@ This deploys an Azure OpenAI service with a private endpoint.
 
 ```hcl
 terraform {
-  required_version = ">= 1.9, < 2.0"
+  required_version = ">= 1.11, < 2.0"
 
   required_providers {
-    azurerm = {
-      source  = "hashicorp/azurerm"
-      version = "~> 4.0"
+    azapi = {
+      source  = "Azure/azapi"
+      version = "~> 2.12"
     }
   }
 }
 
-provider "azurerm" {
-  features {
-    resource_group {
-      prevent_deletion_if_contains_resources = false
-    }
-  }
-}
+data "azapi_client_config" "this" {}
 
 # This ensures we have unique CAF compliant names for our resources.
 module "naming" {
@@ -31,17 +25,21 @@ module "naming" {
 }
 
 # This is required for resource modules
-resource "azurerm_resource_group" "this" {
-  location = var.location
-  name     = "avm-res-cognitiveservices-account-${module.naming.resource_group.name_unique}"
+resource "azapi_resource" "resource_group" {
+  location               = var.location
+  name                   = "avm-res-cognitiveservices-account-${module.naming.resource_group.name_unique}"
+  parent_id              = data.azapi_client_config.this.subscription_resource_id
+  type                   = "Microsoft.Resources/resourceGroups@2025-04-01"
+  body                   = {}
+  response_export_values = []
 }
 
 module "vnet" {
   source  = "Azure/avm-res-network-virtualnetwork/azurerm"
   version = "0.23.0"
 
-  location         = azurerm_resource_group.this.location
-  parent_id        = azurerm_resource_group.this.id
+  location         = azapi_resource.resource_group.location
+  parent_id        = azapi_resource.resource_group.id
   address_space    = ["10.52.0.0/16"]
   enable_telemetry = var.enable_telemetry
   name             = "vnet"
@@ -59,25 +57,42 @@ module "vnet" {
   }
 }
 
-resource "azurerm_private_dns_zone" "zone" {
-  name                = "privatelink.openai.azure.com"
-  resource_group_name = azurerm_resource_group.this.name
+resource "azapi_resource" "zone" {
+  location               = "global"
+  name                   = "privatelink.openai.azure.com"
+  parent_id              = azapi_resource.resource_group.id
+  type                   = "Microsoft.Network/privateDnsZones@2024-06-01"
+  body                   = {}
+  response_export_values = []
+  # The link DELETE can finish before the zone stops reporting the child.
+  retry = {
+    error_message_regex  = ["Cannot delete resource while nested resources exist"]
+    interval_seconds     = 5
+    max_interval_seconds = 30
+  }
 }
 
-resource "azurerm_private_dns_zone_virtual_network_link" "link" {
-  name                  = "openai-private-dns-zone"
-  private_dns_zone_name = azurerm_private_dns_zone.zone.name
-  resource_group_name   = azurerm_resource_group.this.name
-  virtual_network_id    = module.vnet.resource_id
+resource "azapi_resource" "link" {
+  location  = "global"
+  name      = "openai-private-dns-zone"
+  parent_id = azapi_resource.zone.id
+  type      = "Microsoft.Network/privateDnsZones/virtualNetworkLinks@2024-06-01"
+  body = {
+    properties = {
+      registrationEnabled = false
+      virtualNetwork      = { id = module.vnet.resource_id }
+    }
+  }
+  response_export_values = []
 }
 
 module "test" {
   source = "../../"
 
   kind      = "OpenAI"
-  location  = azurerm_resource_group.this.location
+  location  = azapi_resource.resource_group.location
   name      = "OpenAI-${module.naming.cognitive_account.name_unique}"
-  parent_id = azurerm_resource_group.this.id
+  parent_id = azapi_resource.resource_group.id
   sku_name  = "S0"
   cognitive_deployments = {
     "gpt-4.1-mini" = {
@@ -102,7 +117,7 @@ module "test" {
   private_endpoints = {
     pe_endpoint = {
       name                            = "pe_endpoint"
-      private_dns_zone_resource_ids   = toset([azurerm_private_dns_zone.zone.id])
+      private_dns_zone_resource_ids   = toset([azapi_resource.zone.id])
       private_service_connection_name = "pe_endpoint_connection"
       subnet_resource_id              = module.vnet.subnets["openai"].resource_id
     }
@@ -132,17 +147,18 @@ module "test" {
 
 The following requirements are needed by this module:
 
-- <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) (>= 1.9, < 2.0)
+- <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) (>= 1.11, < 2.0)
 
-- <a name="requirement_azurerm"></a> [azurerm](#requirement\_azurerm) (~> 4.0)
+- <a name="requirement_azapi"></a> [azapi](#requirement\_azapi) (~> 2.12)
 
 ## Resources
 
 The following resources are used by this module:
 
-- [azurerm_private_dns_zone.zone](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/private_dns_zone) (resource)
-- [azurerm_private_dns_zone_virtual_network_link.link](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/private_dns_zone_virtual_network_link) (resource)
-- [azurerm_resource_group.this](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/resource_group) (resource)
+- [azapi_resource.link](https://registry.terraform.io/providers/Azure/azapi/latest/docs/resources/resource) (resource)
+- [azapi_resource.resource_group](https://registry.terraform.io/providers/Azure/azapi/latest/docs/resources/resource) (resource)
+- [azapi_resource.zone](https://registry.terraform.io/providers/Azure/azapi/latest/docs/resources/resource) (resource)
+- [azapi_client_config.this](https://registry.terraform.io/providers/Azure/azapi/latest/docs/data-sources/client_config) (data source)
 
 <!-- markdownlint-disable MD013 -->
 ## Required Inputs

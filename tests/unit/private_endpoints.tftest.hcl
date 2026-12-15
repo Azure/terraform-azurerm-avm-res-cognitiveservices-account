@@ -35,9 +35,6 @@ mock_provider "azapi" {
   }
 }
 
-mock_provider "azurerm" {}
-
-
 mock_provider "random" {
   mock_resource "random_uuid" {
     defaults = {
@@ -220,7 +217,7 @@ run "omitted_fields" {
       azapi_resource.private_endpoint_locks["endpoint"].type == "Microsoft.Authorization/locks@2020-05-01" &&
       azapi_resource.private_endpoint_locks["endpoint"].parent_id == azapi_resource.private_endpoints["endpoint"].id &&
       jsonencode(azapi_resource.private_endpoint_locks["endpoint"].body) == jsonencode({ properties = { level = "CanNotDelete" } }) &&
-      module.private_endpoint_interfaces.lock_private_endpoint_azapi["endpoint"].name == null
+      module.avm_interfaces.lock_private_endpoint_azapi["endpoint"].name == null
     )
     error_message = "Omitted role names and lock notes must preserve the existing names, APIs, parents and body."
   }

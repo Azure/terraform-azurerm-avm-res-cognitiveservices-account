@@ -1,21 +1,15 @@
 terraform {
-  required_version = ">= 1.9, < 2.0"
+  required_version = ">= 1.11, < 2.0"
 
   required_providers {
-    azurerm = {
-      source  = "hashicorp/azurerm"
-      version = "~> 4.0"
+    azapi = {
+      source  = "Azure/azapi"
+      version = "~> 2.12"
     }
   }
 }
 
-provider "azurerm" {
-  features {
-    resource_group {
-      prevent_deletion_if_contains_resources = false
-    }
-  }
-}
+data "azapi_client_config" "this" {}
 
 # This ensures we have unique CAF compliant names for our resources.
 module "naming" {
@@ -24,9 +18,13 @@ module "naming" {
 }
 
 # This is required for resource modules
-resource "azurerm_resource_group" "this" {
-  location = var.location
-  name     = "avm-res-cognitiveservices-account-${module.naming.resource_group.name_unique}"
+resource "azapi_resource" "resource_group" {
+  location               = var.location
+  name                   = "avm-res-cognitiveservices-account-${module.naming.resource_group.name_unique}"
+  parent_id              = data.azapi_client_config.this.subscription_resource_id
+  type                   = "Microsoft.Resources/resourceGroups@2025-04-01"
+  body                   = {}
+  response_export_values = []
 }
 
 # This example demonstrates the issue with local_auth_enabled = false
@@ -36,9 +34,9 @@ module "test_openai" {
 
   # Core configuration
   kind      = "OpenAI"
-  location  = azurerm_resource_group.this.location
+  location  = azapi_resource.resource_group.location
   name      = "OpenAI-${module.naming.cognitive_account.name_unique}"
-  parent_id = azurerm_resource_group.this.id
+  parent_id = azapi_resource.resource_group.id
   sku_name  = "S0"
   # Disable telemetry for testing
   enable_telemetry   = var.enable_telemetry
@@ -52,9 +50,9 @@ module "test_aiservices" {
 
   # Core configuration - THIS IS THE PROBLEMATIC SCENARIO
   kind      = "AIServices"
-  location  = azurerm_resource_group.this.location
+  location  = azapi_resource.resource_group.location
   name      = "AIServices-${module.naming.cognitive_account.name_unique}"
-  parent_id = azurerm_resource_group.this.id
+  parent_id = azapi_resource.resource_group.id
   sku_name  = "S0"
   # Disable telemetry for testing
   enable_telemetry   = var.enable_telemetry
