@@ -106,6 +106,6 @@ the deployment identity also needs `Microsoft.Resources/deployments/read`,
 `Microsoft.Resources/deployments/delete` at the active subscription scope.
 
 For the account module's `project_connections` composition interface, see the
-[root usage example](../../README.md#example-use-the-connection-child-through-the-account-module).
+[account module example](../../docs/configuration.md#example-use-the-connection-child-through-the-account-module).
 Do not pass a separately created project's dependency back into its own account
 module; direct child consumption avoids that dependency cycle.
