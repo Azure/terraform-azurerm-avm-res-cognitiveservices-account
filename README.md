@@ -122,6 +122,34 @@ Type: `string`
 
 The following input variables are optional (have default values):
 
+### <a name="input_agent_hosting_configurations"></a> [agent\_hosting\_configurations](#input\_agent\_hosting\_configurations)
+
+Description: THIS IS A VARIABLE USED FOR A PREVIEW SERVICE/FEATURE, MICROSOFT MAY NOT PROVIDE SUPPORT FOR THIS, PLEASE CHECK THE PRODUCT DOCS FOR CLARIFICATION.
+
+Agent hosting configurations that run Foundry hosted agents on your own AKS cluster. Defaults to none. Requires `kind = "AIServices"` and an API version in `resource_types.cognitiveservices_accounts` that supports `agentHostingConfigurations`, for example `Microsoft.CognitiveServices/accounts@2026-07-15-preview`. The roles of the hosting identity must exist before the account is created; see the [product documentation](https://learn.microsoft.com/azure/foundry/concepts/administrator-guide).
+
+- `name` - (Required) Name of the hosting configuration, for example `default`.
+- `hosting_type` - (Optional) Hosting type. Defaults to `ManagedCluster`.
+- `cluster_resource_id` - (Required) Resource ID of the AKS cluster that runs the agents.
+- `hosting_management_identity_resource_id` - (Required) Resource ID of the user-assigned identity Foundry uses to manage the cluster.
+- `storage_account_resource_id` - (Required) Resource ID of the storage account for session snapshots.
+- `workload_identity_resource_id` - (Required) Resource ID of the user-assigned identity used by the agent workloads.
+
+Type:
+
+```hcl
+list(object({
+    name                                    = string
+    hosting_type                            = optional(string, "ManagedCluster")
+    cluster_resource_id                     = string
+    hosting_management_identity_resource_id = string
+    storage_account_resource_id             = string
+    workload_identity_resource_id           = string
+  }))
+```
+
+Default: `[]`
+
 ### <a name="input_allow_project_management"></a> [allow\_project\_management](#input\_allow\_project\_management)
 
 Description: Specifies whether this resource support project management as child resources, used as containers for access management, data isolation and cost in AI Foundry.

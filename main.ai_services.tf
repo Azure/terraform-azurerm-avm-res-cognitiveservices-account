@@ -17,6 +17,14 @@ resource "azapi_resource" "ai_service" {
     }
     properties = merge(
       {
+        agentHostingConfigurations = length(var.agent_hosting_configurations) > 0 ? [for c in var.agent_hosting_configurations : {
+          name                                = c.name
+          hostingType                         = c.hosting_type
+          clusterResourceId                   = c.cluster_resource_id
+          hostingManagementIdentityResourceId = c.hosting_management_identity_resource_id
+          storageAccountResourceId            = c.storage_account_resource_id
+          workloadIdentityResourceId          = c.workload_identity_resource_id
+        }] : null
         amlWorkspace = var.aml_workspace != null ? {
           resourceId       = var.aml_workspace.resource_id
           identityClientId = var.aml_workspace.identity_client_id
