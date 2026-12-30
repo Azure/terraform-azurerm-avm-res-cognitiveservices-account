@@ -33,6 +33,59 @@ variable "sku_name" {
   nullable    = false
 }
 
+variable "agent_hosting_configurations" {
+  type = list(object({
+    name                                    = string
+    hosting_type                            = optional(string, "ManagedCluster")
+    cluster_resource_id                     = string
+    hosting_management_identity_resource_id = string
+    storage_account_resource_id             = string
+    workload_identity_resource_id           = string
+  }))
+  default     = []
+  description = <<DESCRIPTION
+THIS IS A VARIABLE USED FOR A PREVIEW SERVICE/FEATURE, MICROSOFT MAY NOT PROVIDE SUPPORT FOR THIS, PLEASE CHECK THE PRODUCT DOCS FOR CLARIFICATION.
+
+Agent hosting configurations that run Foundry hosted agents on your own AKS cluster. Defaults to none. Requires `kind = "AIServices"` and an API version in `resource_types.cognitiveservices_accounts` that supports `agentHostingConfigurations`, for example `Microsoft.CognitiveServices/accounts@2026-07-15-preview`. The roles of the hosting identity must exist before the account is created; see the [product documentation](https://learn.microsoft.com/azure/foundry/concepts/administrator-guide).
+
+- `name` - (Required) Name of the hosting configuration, for example `default`.
+- `hosting_type` - (Optional) Hosting type. Defaults to `ManagedCluster`.
+- `cluster_resource_id` - (Required) Resource ID of the AKS cluster that runs the agents.
+- `hosting_management_identity_resource_id` - (Required) Resource ID of the user-assigned identity Foundry uses to manage the cluster.
+- `storage_account_resource_id` - (Required) Resource ID of the storage account for session snapshots.
+- `workload_identity_resource_id` - (Required) Resource ID of the user-assigned identity used by the agent workloads.
+DESCRIPTION
+  nullable    = false
+
+  validation {
+    condition     = length(var.agent_hosting_configurations) == 0 || var.kind == "AIServices"
+    error_message = "Agent hosting configurations require an AIServices account."
+  }
+  validation {
+    condition     = length(distinct([for c in var.agent_hosting_configurations : c.name])) == length(var.agent_hosting_configurations)
+    error_message = "Each agent hosting configuration must have a unique `name`."
+  }
+  validation {
+    condition     = alltrue([for c in var.agent_hosting_configurations : can(provider::azapi::parse_resource_id("Microsoft.ContainerService/managedClusters", c.cluster_resource_id))])
+    error_message = "`cluster_resource_id` must be a valid Microsoft.ContainerService/managedClusters resource ID."
+  }
+  validation {
+    condition = alltrue(flatten([for c in var.agent_hosting_configurations : [
+      can(provider::azapi::parse_resource_id("Microsoft.ManagedIdentity/userAssignedIdentities", c.hosting_management_identity_resource_id)),
+      can(provider::azapi::parse_resource_id("Microsoft.ManagedIdentity/userAssignedIdentities", c.workload_identity_resource_id)),
+    ]]))
+    error_message = "`hosting_management_identity_resource_id` and `workload_identity_resource_id` must be valid Microsoft.ManagedIdentity/userAssignedIdentities resource IDs."
+  }
+  validation {
+    condition     = alltrue([for c in var.agent_hosting_configurations : can(provider::azapi::parse_resource_id("Microsoft.Storage/storageAccounts", c.storage_account_resource_id))])
+    error_message = "`storage_account_resource_id` must be a valid Microsoft.Storage/storageAccounts resource ID."
+  }
+  validation {
+    condition     = length(var.agent_hosting_configurations) == 0 || endswith(var.resource_types.cognitiveservices_accounts, "-preview")
+    error_message = "Agent hosting configurations need a preview API version in `resource_types.cognitiveservices_accounts`, for example `Microsoft.CognitiveServices/accounts@2026-07-15-preview`."
+  }
+}
+
 variable "allow_project_management" {
   type        = bool
   default     = false
